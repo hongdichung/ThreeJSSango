@@ -1,9 +1,19 @@
 import * as THREE from 'three';
-import { createHeroicGeneralMesh, createTownNPCMesh } from './characterModels.js';
+import {
+  createHeroicGeneralMesh,
+  createTownNPCMesh,
+  animateHeroCloth,
+} from './characterModels.js';
+import {
+  getFlagstoneTextures,
+  getBrickWallTextures,
+  getRoofTileTextures,
+  getPlasterWallTextures,
+  getSilkBrocadeTextures,
+  createAtmosphericSkyDome,
+  createCurvedChineseRoof,
+} from './aaaMaterials.js';
 
-/**
- * Town Chest Loot Table (2 hidden 3D chests per town)
- */
 const TOWN_CHEST_REWARDS = {
   zhuojun: [
     { id: 'zhuojun_1', x: -16.5, z: 13.5, gold: 180, item: 'chixin_dan', itemQty: 2, label: '桃園藏金（180 金 + 赤心丹×2）' },
@@ -32,7 +42,7 @@ function getTownChests(loc) {
   ];
 }
 
-function createSignboardSprite(text, bgHex = '#2a1812', borderHex = '#e1b860') {
+function createSignboardSprite(text, bgHex = '#23140f', borderHex = '#e6bd64') {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 76;
@@ -46,8 +56,8 @@ function createSignboardSprite(text, bgHex = '#2a1812', borderHex = '#e1b860') {
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#fff3d6';
-  ctx.font = 'bold 30px "Noto Serif TC", serif';
+  ctx.fillStyle = '#fff5dc';
+  ctx.font = 'bold 28px "Noto Serif TC", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 128, 39);
@@ -59,8 +69,30 @@ function createSignboardSprite(text, bgHex = '#2a1812', borderHex = '#e1b860') {
   return sprite;
 }
 
+function createVerticalBannerTexture(charText, bgHex = '#9c261f') {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 160;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 64, 160);
+  ctx.strokeStyle = '#e5bd64';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 56, 152);
+  ctx.fillStyle = '#fff6df';
+  ctx.font = 'bold 34px "Noto Serif TC", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(charText, 32, 74);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
- * Full 3D Explorable Ancient Chinese Town Scene Manager
+ * AAA 3D Explorable Han Dynasty Ancient Chinese Town Scene
+ * Curved upturned glazed roofs, PBR flagstone avenues, crenellated brick walls,
+ * atmospheric sky dome, distant misty mountain vista, guardian lions, glowing lanterns, and cloth sim.
  */
 export class Town3DBuilder {
   constructor(scene) {
@@ -68,13 +100,15 @@ export class Town3DBuilder {
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
-    this.colliders = []; // { minX, maxX, minZ, maxZ }
-    this.interactables = []; // { id, type, label, sublabel, x, z, radius, data, mesh? }
+    this.colliders = [];
+    this.interactables = [];
     this.lanterns = [];
+    this.banners = [];
     this.strollers = [];
     this.petals = [];
     this.forgeLight = null;
-    this.playerPos = { x: 0, z: 14.5 };
+    this.skyDome = null;
+    this.playerPos = { x: 0, z: 10.6 };
     this.playerMeshes = [];
     this.pathHistory = [];
     this.chestMeshes = new Map();
@@ -88,94 +122,183 @@ export class Town3DBuilder {
     const isImperial = loc.type === 'capital';
     const isPeach = loc.id === 'zhuojun';
     const isBamboo = loc.id === 'chengdu' || loc.id === 'changsha' || loc.id === 'jianye' || loc.id === 'wolonggang';
-    const roofColor = isImperial ? 0xc8952e : 0x7d2922;
 
-    // Sky & atmosphere
-    this.scene.background = new THREE.Color(isImperial ? 0xd9c5a3 : 0xa6cad9);
-    this.scene.fog = new THREE.FogExp2(isImperial ? 0xd9c5a3 : 0xbdd8e3, 0.014);
+    // === AAA ATMOSPHERIC SKY DOME & GOLDEN HOUR FOG ===
+    this.skyDome = createAtmosphericSkyDome(isImperial ? 'palace' : 'town');
+    this.root.add(this.skyDome);
+    this.scene.fog = new THREE.FogExp2(isImperial ? 0xcca482 : 0xc9d7db, 0.0115);
 
-    // === GROUND & STONE AVENUES ===
+    // === SHARED AAA PBR MATERIALS ===
+    const flagTex = getFlagstoneTextures(9, 9);
+    const roadTex = getFlagstoneTextures(3, 14);
+    const brickTex = getBrickWallTextures(8, 2);
+    const roofTex = getRoofTileTextures(4, 3);
+    const plasterTex = getPlasterWallTextures();
+
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xebc25c, roughness: 0.22, metalness: 0.88 });
+    const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2116, roughness: 0.72, metalness: 0.05 });
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x8f221b, roughness: 0.36, metalness: 0.14 });
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.42, metalness: 0.08 });
+
+    const roofColorHex = isImperial ? 0xd9a132 : 0x5c2b24;
+    const mainRoofMat = new THREE.MeshStandardMaterial({
+      color: roofColorHex,
+      map: roofTex.map,
+      bumpMap: roofTex.bumpMap,
+      bumpScale: 0.06,
+      roughness: isImperial ? 0.26 : 0.38,
+      metalness: isImperial ? 0.38 : 0.16,
+    });
+
+    const brickMat = new THREE.MeshStandardMaterial({
+      color: 0x999286,
+      map: brickTex.map,
+      bumpMap: brickTex.bumpMap,
+      bumpScale: 0.055,
+      roughness: 0.84,
+    });
+
+    const plasterMat = new THREE.MeshStandardMaterial({
+      map: plasterTex.map,
+      bumpMap: plasterTex.bumpMap,
+      bumpScale: 0.025,
+      roughness: 0.78,
+    });
+
+    // === DISTANT MISTY MOUNTAINS SKYLINE (遠山如黛) ===
+    const mountainMat = new THREE.MeshStandardMaterial({
+      color: isImperial ? 0x6b5c58 : 0x58717d,
+      roughness: 0.96,
+      flatShading: true,
+    });
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const dist = 56 + (i % 3) * 14;
+      const mh = 18 + ((i * 7) % 15);
+      const mr = 14 + ((i * 5) % 10);
+      const peak = new THREE.Mesh(new THREE.ConeGeometry(mr, mh, 7), mountainMat);
+      peak.position.set(Math.cos(ang) * dist, mh * 0.42 - 2, Math.sin(ang) * dist);
+      peak.rotation.y = i * 1.1;
+      this.root.add(peak);
+    }
+
+    // === PBR FLAGSTONE TOWN GROUND, IMPERIAL AVENUE & PLAZA ===
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(54, 54),
-      new THREE.MeshStandardMaterial({ color: 0x7a7568, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({
+        color: 0xb0a998,
+        map: flagTex.map,
+        bumpMap: flagTex.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: flagTex.roughnessMap,
+        roughness: 0.78,
+      })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     this.root.add(ground);
 
-    // Main North-South Imperial Flagstone Road (青石板大街)
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0xaca494, roughness: 0.82 });
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0xd8d0be,
+      map: roadTex.map,
+      bumpMap: roadTex.bumpMap,
+      bumpScale: 0.05,
+      roughnessMap: roadTex.roughnessMap,
+      roughness: 0.62,
+      metalness: 0.06,
+    });
     const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 38), roadMat);
     mainRoad.rotation.x = -Math.PI / 2;
-    mainRoad.position.set(0, 0.02, 2);
+    mainRoad.position.set(0, 0.025, 2);
     mainRoad.receiveShadow = true;
     this.root.add(mainRoad);
 
-    // East-West Cross Street
     const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(36, 5.2), roadMat);
     crossRoad.rotation.x = -Math.PI / 2;
-    crossRoad.position.set(0, 0.02, 1.2);
+    crossRoad.position.set(0, 0.025, 1.2);
     crossRoad.receiveShadow = true;
     this.root.add(crossRoad);
 
-    // Central Octagonal Plaza Paving
+    // Ornate Carved Octagonal Plaza Centerpiece (八角青石廣場)
     const plaza = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.6, 5.8, 0.06, 8),
-      new THREE.MeshStandardMaterial({ color: 0xc2b7a1, roughness: 0.78 })
+      new THREE.CylinderGeometry(5.8, 6.1, 0.09, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0xe2d9c5,
+        map: flagTex.map,
+        bumpMap: flagTex.bumpMap,
+        bumpScale: 0.03,
+        roughness: 0.56,
+      })
     );
-    plaza.position.set(0, 0.03, 1.2);
+    plaza.position.set(0, 0.04, 1.2);
     plaza.receiveShadow = true;
     this.root.add(plaza);
 
-    // Stone Curb Borders along the main road
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x878074, roughness: 0.9 });
-    [-3.8, 3.8].forEach((x) => {
-      const curbS = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 12), curbMat);
-      curbS.position.set(x, 0.08, 12.2);
-      const curbN = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 10), curbMat);
-      curbN.position.set(x, 0.08, -7.8);
-      this.root.add(curbS, curbN);
+    // Subtle warm central plaza ambient lantern light
+    const plazaLight = new THREE.PointLight(0xffb86c, 2.2, 26);
+    plazaLight.position.set(0, 5.2, 2.5);
+    this.root.add(plazaLight);
+
+    // === CRENELLATED HAN CITY WALLS & GRAND SOUTH GATE ===
+    this._buildPerimeterWalls(brickMat, mainRoofMat, goldMat, darkWoodMat);
+
+    // === GRAND IMPERIAL ARCHWAY (三間四柱漢代牌坊) ===
+    this._buildArchway(0, 7.6, `${loc.name}大街`, mainRoofMat, pillarMat, goldMat, darkWoodMat);
+
+    // === 5 AAA CURVED-EAVE ANCIENT CHINESE BUILDINGS ===
+    // 1. 太守府 / 皇殿 (North Center)
+    const palaceRoofMat = new THREE.MeshStandardMaterial({
+      color: isImperial ? 0xe0a62f : 0x7d251e,
+      map: roofTex.map,
+      bumpMap: roofTex.bumpMap,
+      bumpScale: 0.065,
+      roughness: 0.25,
+      metalness: 0.4,
     });
-
-    // === ENCLOSING ANCIENT CITY WALLS & GRAND SOUTH GATE ===
-    this._buildPerimeterWalls(roofColor);
-
-    // === CENTRAL IMPERIAL ARCHWAY (牌坊) ===
-    this._buildArchway(0, 8.2, `${loc.name}大街`, roofColor);
-
-    // === 5 SIGNATURE EXPLORABLE BUILDINGS ===
-    // 1. 太守府 / 役所 (North Center, x: 0, z: -14.5)
     this._buildPavilion({
       x: 0,
       z: -14.8,
-      w: 11.5,
-      d: 6.2,
-      h: 4.2,
-      roofColor: isImperial ? 0xd9a634 : 0x8f2822,
+      w: 11.8,
+      d: 6.4,
+      h: 4.3,
+      roofMat: palaceRoofMat,
+      plasterMat,
+      pillarMat,
+      marbleMat,
+      goldMat,
+      darkWoodMat,
       label: `${loc.name}・太守府`,
+      bannerChar: '漢',
       twoStory: true,
       hasSteps: true,
+      hasLions: true,
     });
     this._addNPCInteractable({
       id: 'npc_governor',
       role: 'governor',
       x: 0,
-      z: -10.2,
+      z: -9.8,
       rotY: 0,
       actionType: 'hall',
       label: '與太守交談（役所情報／存檔）',
       sublabel: '打聽軍情・紀錄進度',
     });
 
-    // 2. 大漢客棧・宿屋 (West South, x: -11.8, z: 6.5)
+    // 2. 大漢客棧・宿屋 (West South)
     this._buildPavilion({
       x: -12.2,
       z: 6.5,
       w: 7.4,
       d: 5.8,
       h: 3.6,
-      roofColor,
+      roofMat: mainRoofMat,
+      plasterMat,
+      pillarMat,
+      marbleMat,
+      goldMat,
+      darkWoodMat,
       label: '大漢客棧・宿屋',
+      bannerChar: '酒',
       twoStory: true,
       warmWindows: true,
     });
@@ -190,15 +313,29 @@ export class Town3DBuilder {
       sublabel: `恢復全軍兵力與謀略（${loc.innCost} 金）`,
     });
 
-    // 3. 百煉武防工坊 (West North, x: -12.2, z: -5.5)
+    // 3. 百煉武防工坊 (West North)
+    const slateRoofMat = new THREE.MeshStandardMaterial({
+      color: 0x454a52,
+      map: roofTex.map,
+      bumpMap: roofTex.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.45,
+      metalness: 0.24,
+    });
     this._buildPavilion({
       x: -12.2,
       z: -5.5,
       w: 7.2,
       d: 5.4,
-      h: 3.0,
-      roofColor: 0x4d3c34,
+      h: 3.1,
+      roofMat: slateRoofMat,
+      plasterMat,
+      pillarMat,
+      marbleMat,
+      goldMat,
+      darkWoodMat,
       label: '百煉武防工坊',
+      bannerChar: '兵',
       hasForge: true,
     });
     this._addNPCInteractable({
@@ -212,15 +349,29 @@ export class Town3DBuilder {
       sublabel: '鑄造購買神兵利器與戰鎧',
     });
 
-    // 4. 回春軍資藥鋪 (East South, x: 12.2, z: 6.5)
+    // 4. 回春軍資藥鋪 (East South)
+    const jadeRoofMat = new THREE.MeshStandardMaterial({
+      color: 0x265c45,
+      map: roofTex.map,
+      bumpMap: roofTex.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
     this._buildPavilion({
       x: 12.2,
       z: 6.5,
       w: 7.2,
       d: 5.4,
       h: 3.1,
-      roofColor: 0x2e664b,
+      roofMat: jadeRoofMat,
+      plasterMat,
+      pillarMat,
+      marbleMat,
+      goldMat,
+      darkWoodMat,
       label: '回春軍資藥鋪',
+      bannerChar: '藥',
       warmWindows: true,
     });
     this._addNPCInteractable({
@@ -234,8 +385,8 @@ export class Town3DBuilder {
       sublabel: '採購丹藥、招魂丹與野營帳',
     });
 
-    // 5. 點將編所・校場 (East North, x: 12.2, z: -5.5)
-    this._buildBarracksYard(12.2, -5.5, state);
+    // 5. 點將編所・校場 (East North)
+    this._buildBarracksYard(12.2, -5.5, state, goldMat, darkWoodMat);
     this._addNPCInteractable({
       id: 'npc_barracks',
       role: 'guard',
@@ -249,13 +400,13 @@ export class Town3DBuilder {
 
     // === SOUTH GATE EXIT INTERACTABLE ===
     const exitMat = new THREE.Mesh(
-      new THREE.RingGeometry(1.1, 1.5, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+      new THREE.RingGeometry(1.1, 1.5, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd24d, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
     );
     exitMat.rotation.x = -Math.PI / 2;
-    exitMat.position.set(0, 0.05, 17.5);
+    exitMat.position.set(0, 0.05, 17.6);
     this.root.add(exitMat);
-    const exitSign = createSignboardSprite('南門・出城', '#5c1f1a', '#facc15');
+    const exitSign = createSignboardSprite('南門・出城', '#4f1814', '#facc15');
     exitSign.position.set(0, 3.3, 17.8);
     this.root.add(exitSign);
 
@@ -265,336 +416,448 @@ export class Town3DBuilder {
       label: `離開【${loc.name}】前往神州大地`,
       sublabel: '返回 3D 大地圖',
       x: 0,
-      z: 17.5,
+      z: 17.6,
       radius: 2.8,
     });
 
-    // Guard pair flanking South Gate
     [-2.8, 2.8].forEach((gx) => {
       const gMesh = createTownNPCMesh('guard');
-      gMesh.position.set(gx, 0, 16.5);
+      gMesh.position.set(gx, 0, 16.6);
       gMesh.rotation.y = Math.PI;
       this.root.add(gMesh);
     });
 
-    // === DECORATIVE TREES, PEACH BLOSSOMS, LANTERNS & MARKET STALLS ===
-    this._populateDecorations(isPeach, isBamboo);
+    // === ORGANIC TREES, BLOSSOMS, LANTERNS & STALLS ===
+    this._populateDecorations(isPeach, isBamboo, darkWoodMat, pillarMat, goldMat);
 
     // === STROLLING TOWNSFOLK ===
     this._spawnStrollers(loc);
 
     // === HIDDEN 3D TREASURE CHESTS ===
-    this._spawnTreasureChests(loc, state);
+    this._spawnTreasureChests(loc, state, goldMat);
 
-    // === PLAYER HERO + PARTY LEADER IN TOWN ===
+    // === PLAYER HERO + PARTY LEADER ===
     this.playerPos = { x: 0, z: 10.6 };
     this.syncTownParty(state.getActiveParty());
   }
 
-  _buildPerimeterWalls(roofColor) {
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x999183, roughness: 0.88 });
-    const darkRoof = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.52 });
-
-    // North, West, East outer fortress walls
-    const northWall = new THREE.Mesh(new THREE.BoxGeometry(42, 4.4, 1.8), wallMat);
-    northWall.position.set(0, 2.2, -20.5);
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.4, 42), wallMat);
-    westWall.position.set(-20.5, 2.2, 0);
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.4, 42), wallMat);
-    eastWall.position.set(20.5, 2.2, 0);
+  _buildPerimeterWalls(brickMat, roofMat, goldMat, darkWoodMat) {
+    const northWall = new THREE.Mesh(new THREE.BoxGeometry(42, 4.8, 2.0), brickMat);
+    northWall.position.set(0, 2.4, -20.5);
+    northWall.receiveShadow = true;
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(2.0, 4.8, 42), brickMat);
+    westWall.position.set(-20.5, 2.4, 0);
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(2.0, 4.8, 42), brickMat);
+    eastWall.position.set(20.5, 2.4, 0);
     this.root.add(northWall, westWall, eastWall);
 
-    // South wall split for the Grand City Gate (kept low-profile so south camera stays unobstructed)
-    const southL = new THREE.Mesh(new THREE.BoxGeometry(16.5, 3.6, 1.6), wallMat);
-    southL.position.set(-12.2, 1.8, 21.2);
-    const southR = new THREE.Mesh(new THREE.BoxGeometry(16.5, 3.6, 1.6), wallMat);
-    southR.position.set(12.2, 1.8, 21.2);
-    const gateBridge = new THREE.Mesh(new THREE.BoxGeometry(9.0, 1.3, 2.0), wallMat);
-    gateBridge.position.set(0, 3.8, 21.2);
-    const gateRoof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 1.7, 4), darkRoof);
-    gateRoof.position.set(0, 5.2, 21.2);
-    gateRoof.rotation.y = Math.PI / 4;
+    // Authentic Han Battlement Crenellations (女牆垛口) along North, West, East walls!
+    for (let i = -18; i <= 18; i += 2.4) {
+      const merlonN = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 0.6), brickMat);
+      merlonN.position.set(i, 5.2, -19.8);
+      const merlonW = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.85, 1.3), brickMat);
+      merlonW.position.set(-19.8, 5.2, i);
+      const merlonE = merlonW.clone();
+      merlonE.position.x = 19.8;
+      this.root.add(merlonN, merlonW, merlonE);
+    }
+
+    // Low-profile South Wall & Gatehouse (keeps initial camera completely clear)
+    const southL = new THREE.Mesh(new THREE.BoxGeometry(16.5, 3.6, 1.8), brickMat);
+    southL.position.set(-12.2, 1.8, 21.4);
+    const southR = new THREE.Mesh(new THREE.BoxGeometry(16.5, 3.6, 1.8), brickMat);
+    southR.position.set(12.2, 1.8, 21.4);
+    const gateBridge = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.2, 2.2), brickMat);
+    gateBridge.position.set(0, 3.7, 21.4);
+    const gateRoof = createCurvedChineseRoof(10.6, 4.0, 1.8, roofMat, goldMat, darkWoodMat);
+    gateRoof.position.set(0, 4.35, 21.4);
     this.root.add(southL, southR, gateBridge, gateRoof);
 
-    // Corner watchtowers
-    [[-20, -20], [20, -20], [-20, 20], [20, 20]].forEach(([tx, tz]) => {
-      const tw = new THREE.Mesh(new THREE.BoxGeometry(3.4, 6.0, 3.4), wallMat);
-      tw.position.set(tx, 3.0, tz);
-      const tr = new THREE.Mesh(new THREE.ConeGeometry(2.9, 1.8, 4), darkRoof);
-      tr.position.set(tx, 6.8, tz);
-      tr.rotation.y = Math.PI / 4;
+    // 4 Corner Watchtowers with Curved Chinese Pagoda Roofs
+    [[-20, -20], [20, -20], [-20, 20.5], [20, 20.5]].forEach(([tx, tz]) => {
+      const tw = new THREE.Mesh(new THREE.BoxGeometry(3.8, 6.2, 3.8), brickMat);
+      tw.position.set(tx, 3.1, tz);
+      const tr = createCurvedChineseRoof(5.4, 5.4, 2.2, roofMat, goldMat, darkWoodMat);
+      tr.position.set(tx, 6.25, tz);
       this.root.add(tw, tr);
     });
   }
 
-  _buildArchway(x, z, text, roofColor) {
-    const redWood = new THREE.MeshStandardMaterial({ color: 0x8f241e, roughness: 0.6 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xd9ad4a, roughness: 0.3, metalness: 0.65 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.5 });
-
+  _buildArchway(x, z, text, roofMat, pillarMat, goldMat, darkWoodMat) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
-    [-3.6, 3.6].forEach((px) => {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 4.4, 8), redWood);
-      p.position.set(px, 2.2, 0);
-      p.castShadow = true;
-      g.add(p);
-    });
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.45, 0.48), redWood);
-    beam.position.set(0, 4.2, 0);
-    const plaque = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 0.2), goldMat);
-    plaque.position.set(0, 4.3, 0.22);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.45, 1.45), roofMat);
-    roof.position.set(0, 4.85, 0);
-    g.add(beam, plaque, roof);
+    const stonePlinthMat = new THREE.MeshStandardMaterial({ color: 0xcbc2b0, roughness: 0.65 });
 
-    const sign = createSignboardSprite(text, '#2e1612', '#e1b860');
-    sign.position.set(0, 5.9, 0);
+    [-3.8, 3.8].forEach((px) => {
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.55, 8), stonePlinthMat);
+      plinth.position.set(px, 0.28, 0);
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 4.6, 12), pillarMat);
+      p.position.set(px, 2.5, 0);
+      p.castShadow = true;
+      g.add(plinth, p);
+    });
+
+    const beam1 = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.36, 0.45), pillarMat);
+    beam1.position.set(0, 4.2, 0);
+    const beam2 = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.24, 0.52), goldMat);
+    beam2.position.set(0, 4.62, 0);
+    const plaque = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.9, 0.2), goldMat);
+    plaque.position.set(0, 4.45, 0.24);
+
+    // Curved upturned Chinese archway roof!
+    const archRoof = createCurvedChineseRoof(10.2, 2.2, 1.35, roofMat, goldMat, darkWoodMat);
+    archRoof.position.set(0, 4.82, 0);
+    g.add(beam1, beam2, plaque, archRoof);
+
+    const sign = createSignboardSprite(text, '#28130e', '#ebc25c');
+    sign.position.set(0, 6.6, 0);
     g.add(sign);
 
-    this._addLantern(x - 3.0, 3.6, z + 0.4);
-    this._addLantern(x + 3.0, 3.6, z + 0.4);
+    this._addLantern(x - 3.1, 3.6, z + 0.45);
+    this._addLantern(x + 3.1, 3.6, z + 0.45);
     this.root.add(g);
   }
 
-  _buildPavilion({ x, z, w, d, h, roofColor, label, twoStory = false, warmWindows = false, hasForge = false, hasSteps = false }) {
+  _buildPavilion({
+    x, z, w, d, h, roofMat, plasterMat, pillarMat, marbleMat, goldMat, darkWoodMat,
+    label, bannerChar = null, twoStory = false, warmWindows = false, hasForge = false, hasSteps = false, hasLions = false,
+  }) {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x999184, roughness: 0.88 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe3d8c5, roughness: 0.8 });
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x8f241e, roughness: 0.6 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.48 });
-
-    // Raised stone foundation
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.9, 0.5, d + 0.9), stoneMat);
-    base.position.y = 0.25;
+    // Carved Han Marble Stone Terrace Foundation
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 0.58, d + 1.2), marbleMat);
+    base.position.y = 0.29;
     base.receiveShadow = true;
     group.add(base);
 
-    // Main timber & plaster walls
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    body.position.y = 0.5 + h / 2;
+    // Main Aged Plaster & Timber Walls
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plasterMat);
+    body.position.y = 0.58 + h / 2;
     body.castShadow = true;
     body.receiveShadow = true;
     group.add(body);
 
-    // Red corner pillars
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, h, 8), pillarMat);
-      p.position.set(sx * (w / 2 - 0.1), 0.5 + h / 2, sz * (d / 2 - 0.1));
-      group.add(p);
-    });
+    // Vermilion Pillars resting on Carved Stone Drum Plinths (柱礎)
+    const pXs = [-w / 2 + 0.12, 0, w / 2 - 0.12];
+    const pZs = [-d / 2 + 0.12, d / 2 - 0.12];
+    for (const px of pXs) {
+      for (const pz of pZs) {
+        if (px === 0 && pz > 0 && hasSteps) continue; // Keep palace doorway open
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.22, 8), marbleMat);
+        plinth.position.set(px, 0.68, pz);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, h, 10), pillarMat);
+        pillar.position.set(px, 0.58 + h / 2, pz);
+        pillar.castShadow = true;
+        group.add(plinth, pillar);
+      }
+    }
 
-    // Warm glowing paper lattice windows
+    // Carved Wooden Doorway Frame
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x451a14, roughness: 0.6 });
+    const isFacingCenterZ = x === 0;
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(isFacingCenterZ ? 2.2 : 0.16, 2.35, isFacingCenterZ ? 0.16 : 2.0),
+      doorMat
+    );
+    door.position.set(
+      isFacingCenterZ ? 0 : x < 0 ? w / 2 + 0.04 : -w / 2 - 0.04,
+      0.58 + 1.18,
+      isFacingCenterZ ? d / 2 + 0.04 : 0
+    );
+    group.add(door);
+
+    // Warm Glowing Paper Lattice Windows (triggers tasteful UnrealBloom!)
     if (warmWindows) {
       const winMat = new THREE.MeshStandardMaterial({
-        color: 0xffd27d,
-        emissive: 0xff9e2c,
-        emissiveIntensity: 0.55,
+        color: 0xffe4a0,
+        emissive: 0xffa838,
+        emissiveIntensity: 1.25,
       });
-      const win = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.95, d * 0.42), winMat);
-      win.position.y = 1.85;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.9, d * 0.48), winMat);
+      win.position.y = 2.05;
       group.add(win);
     }
 
-    // Sweeping upturned roof
-    const roof1 = new THREE.Mesh(
-      new THREE.ConeGeometry(Math.max(w, d) * 0.82, 1.8, 4),
-      roofMat
-    );
-    roof1.scale.set(w / Math.max(w, d) * 1.08, 1, d / Math.max(w, d) * 1.08);
-    roof1.position.y = 0.5 + h + 0.82;
-    roof1.rotation.y = Math.PI / 4;
-    roof1.castShadow = true;
+    // === CURVED UPTURNED CHINESE ROOF (飛簷翹角) ===
+    const roof1 = createCurvedChineseRoof(w + 2.3, d + 2.1, 2.1, roofMat, goldMat, darkWoodMat);
+    roof1.position.y = 0.58 + h;
     group.add(roof1);
 
     if (twoStory) {
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.52, h * 0.5, d * 0.52), wallMat);
-      upper.position.y = 0.5 + h + 1.15;
-      const roof2 = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.55, 1.45, 4), roofMat);
-      roof2.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
-      roof2.position.y = 0.5 + h + 2.35;
-      roof2.rotation.y = Math.PI / 4;
-      roof2.castShadow = true;
-      group.add(upper, roof2);
+      const upperW = w * 0.58;
+      const upperD = d * 0.56;
+      const upperH = h * 0.48;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), plasterMat);
+      upper.position.y = 0.58 + h + 1.35 + upperH * 0.35;
+      upper.castShadow = true;
+
+      // Upper balcony balustrade
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.45, 0.42, upperD + 0.45), pillarMat);
+      rail.position.y = 0.58 + h + 1.32;
+
+      const roof2 = createCurvedChineseRoof(upperW + 2.1, upperD + 1.9, 1.75, roofMat, goldMat, darkWoodMat);
+      roof2.position.y = 0.58 + h + 1.35 + upperH * 0.82;
+      group.add(upper, rail, roof2);
     }
 
+    // Grand Palace Steps & Stone Guardian Lions (石獅子)
     if (hasSteps) {
-      const steps = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.35, 1.4), stoneMat);
-      steps.position.set(0, 0.18, d / 2 + 0.85);
-      group.add(steps);
+      for (let s = 0; s < 3; s++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.2, 0.55), marbleMat);
+        step.position.set(0, 0.1 + (2 - s) * 0.18, d / 2 + 0.6 + s * 0.45);
+        group.add(step);
+      }
+    }
+    if (hasLions) {
+      [-2.8, 2.8].forEach((lx) => {
+        const ped = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.85, 0.95), marbleMat);
+        ped.position.set(lx, 0.42, d / 2 + 1.5);
+        const lionBody = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), marbleMat);
+        lionBody.scale.set(0.9, 1.15, 1.05);
+        lionBody.position.set(lx, 1.25, d / 2 + 1.5);
+        const lionHead = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), marbleMat);
+        lionHead.position.set(lx, 1.72, d / 2 + 1.68);
+        group.add(ped, lionBody, lionHead);
+      });
     }
 
+    // Blacksmith Glowing Forge Hearth (Triggers luminous orange bloom!)
     if (hasForge) {
-      // Glowing blacksmith furnace hearth right outside
       const furnace = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.65, 0.85, 1.15, 8),
-        new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.9 })
+        new THREE.CylinderGeometry(0.68, 0.9, 1.2, 10),
+        new THREE.MeshStandardMaterial({ color: 0x35302d, roughness: 0.92 })
       );
-      furnace.position.set(w / 2 + 1.1, 0.58, 1.2);
+      furnace.position.set(w / 2 + 1.15, 0.6, 1.25);
       const fireCore = new THREE.Mesh(
-        new THREE.SphereGeometry(0.45, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xff6b1a })
+        new THREE.SphereGeometry(0.48, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xff8024 })
       );
-      fireCore.position.set(w / 2 + 1.1, 1.05, 1.2);
-      const fLight = new THREE.PointLight(0xff7426, 2.8, 10);
-      fLight.position.set(w / 2 + 1.2, 1.6, 1.2);
+      fireCore.position.set(w / 2 + 1.15, 1.12, 1.25);
+      const fLight = new THREE.PointLight(0xff7426, 3.6, 12);
+      fLight.position.set(w / 2 + 1.25, 1.8, 1.25);
       this.forgeLight = fLight;
       group.add(furnace, fireCore, fLight);
     }
 
-    // Floating wooden signboard
+    // Hanging Vertical Silk Shop Pennant (酒／兵／藥／漢 招牌幡旗)
+    if (bannerChar) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.8, 6), darkWoodMat);
+      const bx = isFacingCenterZ ? 4.4 : x < 0 ? w / 2 + 1.2 : -w / 2 - 1.2;
+      const bz = isFacingCenterZ ? d / 2 + 1.0 : -1.9;
+      pole.position.set(bx, 1.9, bz);
+      const bTex = createVerticalBannerTexture(bannerChar, bannerChar === '藥' ? '#1f5e43' : '#9c261f');
+      const flag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.76, 1.8),
+        new THREE.MeshStandardMaterial({ map: bTex, side: THREE.DoubleSide, roughness: 0.55 })
+      );
+      flag.position.set(bx + (isFacingCenterZ ? 0.42 : x < 0 ? 0.42 : -0.42), 2.75, bz);
+      group.add(pole, flag);
+      this.banners.push({ mesh: flag, phase: x + z });
+    }
+
+    // Floating crisp signboard
     const sign = createSignboardSprite(label);
-    sign.position.set(0, twoStory ? h + 4.2 : h + 2.9, 0);
+    sign.position.set(0, twoStory ? h + 5.1 : h + 3.4, 0);
     group.add(sign);
 
-    // Hanging lanterns near doorway
-    this._addLantern(x + (x < 0 ? w / 2 + 0.6 : x > 0 ? -w / 2 - 0.6 : -2.2), 2.7, z + (x === 0 ? d / 2 + 0.6 : -1.5));
-    this._addLantern(x + (x < 0 ? w / 2 + 0.6 : x > 0 ? -w / 2 - 0.6 : 2.2), 2.7, z + (x === 0 ? d / 2 + 0.6 : 1.5));
+    this._addLantern(x + (x < 0 ? w / 2 + 0.65 : x > 0 ? -w / 2 - 0.65 : -2.2), 2.8, z + (x === 0 ? d / 2 + 0.7 : -1.5));
+    this._addLantern(x + (x < 0 ? w / 2 + 0.65 : x > 0 ? -w / 2 - 0.65 : 2.2), 2.8, z + (x === 0 ? d / 2 + 0.7 : 1.5));
 
     this.root.add(group);
     this.colliders.push({
-      minX: x - w / 2 - 0.6,
-      maxX: x + w / 2 + 0.6,
-      minZ: z - d / 2 - 0.6,
-      maxZ: z + d / 2 + 0.6,
+      minX: x - w / 2 - 0.7,
+      maxX: x + w / 2 + 0.7,
+      minZ: z - d / 2 - 0.7,
+      maxZ: z + d / 2 + 0.7,
     });
   }
 
-  _buildBarracksYard(x, z, state) {
+  _buildBarracksYard(x, z, state, goldMat, darkWoodMat) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
+    const silkTex = getSilkBrocadeTextures();
+
     const dirt = new THREE.Mesh(
-      new THREE.PlaneGeometry(8.5, 7.2),
-      new THREE.MeshStandardMaterial({ color: 0xa68c65, roughness: 0.95 })
+      new THREE.PlaneGeometry(8.8, 7.6),
+      new THREE.MeshStandardMaterial({ color: 0xa68c65, roughness: 0.94 })
     );
     dirt.rotation.x = -Math.PI / 2;
-    dirt.position.y = 0.03;
+    dirt.position.y = 0.04;
+    dirt.receiveShadow = true;
     g.add(dirt);
 
-    // Wooden fence & Shu war banners
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.85 });
-    const flagMat = new THREE.MeshStandardMaterial({ color: 0x2e8b57, side: THREE.DoubleSide });
-    [[-4, -3.3], [4, -3.3], [4, 3.3], [-4, 3.3]].forEach(([px, pz]) => {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 3.6, 6), woodMat);
-      pole.position.set(px, 1.8, pz);
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.72), flagMat);
-      flag.position.set(px + 0.55, 3.1, pz);
-      g.add(pole, flag);
+    const flagMat = new THREE.MeshStandardMaterial({
+      color: 0x26804e,
+      map: silkTex.map,
+      side: THREE.DoubleSide,
+      roughness: 0.55,
+    });
+    [[-4.1, -3.4], [4.1, -3.4], [4.1, 3.4], [-4.1, 3.4]].forEach(([px, pz]) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 4.0, 8), darkWoodMat);
+      pole.position.set(px, 2.0, pz);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), goldMat);
+      finial.position.set(px, 4.05, pz);
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.78), flagMat);
+      flag.position.set(px + 0.6, 3.4, pz);
+      g.add(pole, finial, flag);
+      this.banners.push({ mesh: flag, phase: px + pz });
     });
 
-    // Training dummy
-    const dummyPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.6, 6), woodMat);
-    dummyPost.position.set(1.5, 0.8, 0);
-    const dummyArms = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.18), woodMat);
-    dummyArms.position.set(1.5, 1.25, 0);
-    g.add(dummyPost, dummyArms);
+    // War Drum on stand (戰鼓)
+    const drum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.62, 0.75, 16),
+      new THREE.MeshStandardMaterial({ color: 0x8f241e, roughness: 0.45 })
+    );
+    drum.rotation.z = Math.PI / 2;
+    drum.position.set(2.2, 1.05, 1.6);
+    const drumSkin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.56, 0.56, 0.78, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe6d3ae, roughness: 0.75 })
+    );
+    drumSkin.rotation.z = Math.PI / 2;
+    drumSkin.position.set(2.2, 1.05, 1.6);
+    g.add(drum, drumSkin);
 
-    // Show up to 3 recruited reserve generals standing right in the barracks courtyard!
+    // Recruited Reserve Generals standing in the courtyard!
     const reserves = state.getReserveGenerals().slice(0, 3);
     reserves.forEach((gen, idx) => {
-      const m = createHeroicGeneralMesh(gen.appearance, gen.weaponType, { id: gen.id, scale: 0.92 });
-      m.position.set(-1.2 + idx * 1.4, 0, -1.6);
+      const m = createHeroicGeneralMesh(gen.appearance, gen.weaponType, { id: gen.id, scale: 0.94 });
+      m.position.set(-1.3 + idx * 1.45, 0, -1.6);
       g.add(m);
     });
 
-    const sign = createSignboardSprite('點將編所・校場', '#1d3525', '#7ee8a9');
-    sign.position.set(0, 4.3, 0);
+    const sign = createSignboardSprite('點將編所・校場', '#193020', '#7ee8a9');
+    sign.position.set(0, 4.6, 0);
     g.add(sign);
 
     this.root.add(g);
-    this.colliders.push({
-      minX: x - 3.8,
-      maxX: x + 4.2,
-      minZ: z - 3.4,
-      maxZ: z + 3.4,
-    });
+    this.colliders.push({ minX: x - 3.9, maxX: x + 4.3, minZ: z - 3.5, maxZ: z + 3.5 });
   }
 
   _addLantern(x, y, z) {
     const group = new THREE.Group();
     group.position.set(x, y, z);
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 10, 8),
+      new THREE.SphereGeometry(0.26, 12, 10),
       new THREE.MeshStandardMaterial({
-        color: 0xe6392e,
-        emissive: 0xff5a26,
-        emissiveIntensity: 0.85,
+        color: 0xff4526,
+        emissive: 0xff6b24,
+        emissiveIntensity: 1.55, // Crisp warm UnrealBloom glow!
       })
     );
-    bulb.scale.set(0.95, 1.25, 0.95);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8), new THREE.MeshStandardMaterial({ color: 0xd9a841 }));
-    cap.position.y = 0.28;
-    group.add(bulb, cap);
+    bulb.scale.set(0.95, 1.28, 0.95);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe6bc55, metalness: 0.8, roughness: 0.25 })
+    );
+    cap.position.y = 0.3;
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 6), new THREE.MeshBasicMaterial({ color: 0xe6392e }));
+    tassel.position.y = -0.42;
+    tassel.rotation.x = Math.PI;
+    group.add(bulb, cap, tassel);
     this.root.add(group);
     this.lanterns.push({ group, phase: x + z });
   }
 
-  _populateDecorations(isPeach, isBamboo) {
+  _populateDecorations(isPeach, isBamboo, darkWoodMat, pillarMat, goldMat) {
     const treePositions = [
       [-16.5, 14.8], [-5.4, 14.5], [5.4, 14.5], [16.5, 14.8],
       [-16.8, 0.8], [16.8, 0.8], [-16.2, -14.8], [16.2, -14.8],
-      [-6.8, -14.5], [6.8, -14.5],
+      [-7.2, -14.5], [7.2, -14.5],
     ];
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.88 });
-    const leafColor = isPeach ? 0xf2a2b8 : isBamboo ? 0x3b8c4e : 0x2f6b36;
-    const leafMat = new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.8, flatShading: true });
+    const leafColor = isPeach ? 0xf5a8be : isBamboo ? 0x3b8c4e : 0x2f6b36;
+    const leafMat = new THREE.MeshStandardMaterial({ color: leafColor, roughness: 0.72, flatShading: true });
 
-    treePositions.forEach(([tx, tz]) => {
+    treePositions.forEach(([tx, tz], idx) => {
       const tg = new THREE.Group();
       tg.position.set(tx, 0, tz);
       if (isBamboo) {
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
           const stalk = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.08, 0.1, 3.6 + (i % 2) * 0.8, 6),
-            new THREE.MeshStandardMaterial({ color: 0x4ca65b })
+            new THREE.CylinderGeometry(0.075, 0.1, 3.8 + (i % 2) * 0.9, 6),
+            new THREE.MeshStandardMaterial({ color: 0x4aa35a, roughness: 0.55 })
           );
-          stalk.position.set((i - 1.5) * 0.28, 1.8, (i % 2 - 0.5) * 0.3);
+          stalk.position.set((i - 2) * 0.26, 1.9, ((i % 2) - 0.5) * 0.34);
+          stalk.rotation.z = (i - 2) * 0.04;
           tg.add(stalk);
         }
       } else {
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 1.9, 6), trunkMat);
-        trunk.position.y = 0.95;
-        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 1), leafMat);
-        crown.position.y = 2.55;
-        crown.castShadow = true;
-        tg.add(trunk, crown);
+        // Multi-branch organic gnarled trunk + layered blossom/foliage clusters
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 2.0, 8), darkWoodMat);
+        trunk.position.y = 1.0;
+        trunk.rotation.z = Math.sin(idx) * 0.08;
+        trunk.castShadow = true;
+        tg.add(trunk);
+
+        const clusterOffsets = [
+          [0, 2.75, 0, 1.15],
+          [-0.75, 2.35, 0.45, 0.85],
+          [0.78, 2.45, -0.35, 0.9],
+          [0.15, 2.25, 0.72, 0.78],
+        ];
+        clusterOffsets.forEach(([cx, cy, cz, r]) => {
+          const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), leafMat);
+          puff.position.set(cx, cy, cz);
+          puff.castShadow = true;
+          tg.add(puff);
+        });
       }
       this.root.add(tg);
     });
 
-    // Drifting peach blossoms / golden leaves
+    // Drifting peach blossoms / golden sunlit dust motes
     const petalMat = new THREE.MeshBasicMaterial({
-      color: isPeach ? 0xffb7cc : 0xffe4a1,
+      color: isPeach ? 0xffc4d6 : 0xffe8a8,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.88,
     });
-    for (let i = 0; i < 34; i++) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.12), petalMat);
-      p.position.set((Math.random() - 0.5) * 34, 1 + Math.random() * 6, (Math.random() - 0.5) * 34);
+    for (let i = 0; i < 42; i++) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.11), petalMat);
+      p.position.set((Math.random() - 0.5) * 34, 0.8 + Math.random() * 6.5, (Math.random() - 0.5) * 34);
       this.root.add(p);
-      this.petals.push({ mesh: p, speed: 0.4 + Math.random() * 0.6, sway: Math.random() * 6 });
+      this.petals.push({ mesh: p, speed: 0.38 + Math.random() * 0.55, sway: Math.random() * 6 });
     }
 
-    // Market Stalls flanking the central plaza
+    // Market Stalls with solid 4-post wooden frames & brocade awnings
+    const silkTex = getSilkBrocadeTextures();
     [[-5.8, 1.2], [5.8, 1.2]].forEach(([sx, sz], i) => {
       const stall = new THREE.Group();
       stall.position.set(sx, 0, sz);
-      const table = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 1.1), trunkMat);
+      const table = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.85, 1.15), darkWoodMat);
       table.position.y = 0.42;
+      table.castShadow = true;
+
       const canopy = new THREE.Mesh(
-        new THREE.BoxGeometry(2.3, 0.14, 1.5),
-        new THREE.MeshStandardMaterial({ color: i === 0 ? 0xb93227 : 0x2c6b96 })
+        new THREE.BoxGeometry(2.38, 0.14, 1.58),
+        new THREE.MeshStandardMaterial({
+          color: i === 0 ? 0xb53026 : 0x265f8a,
+          map: silkTex.map,
+          roughness: 0.55,
+        })
       );
-      canopy.position.y = 2.1;
+      canopy.position.y = 2.15;
       canopy.rotation.x = 0.12;
-      [[-0.95, -0.5], [0.95, -0.5], [-0.95, 0.5], [0.95, 0.5]].forEach(([px, pz]) => {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 2.1, 6), trunkMat);
-        pole.position.set(px, 1.05, pz);
+      canopy.castShadow = true;
+
+      [[-0.95, -0.52], [0.95, -0.52], [-0.95, 0.52], [0.95, 0.52]].forEach(([px, pz]) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 2.15, 6), pillarMat);
+        pole.position.set(px, 1.07, pz);
         stall.add(pole);
       });
+
+      // Decorative ceramic wine/tea jars on the stall counter
+      [-0.55, 0.1, 0.62].forEach((jx) => {
+        const jar = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 10, 8),
+          new THREE.MeshStandardMaterial({ color: 0xb06c3b, roughness: 0.35, metalness: 0.12 })
+        );
+        jar.scale.set(0.85, 1.15, 0.85);
+        jar.position.set(jx, 1.02, 0.1);
+        stall.add(jar);
+      });
+
       stall.add(table, canopy);
       this.root.add(stall);
     });
@@ -606,25 +869,15 @@ export class Town3DBuilder {
     mesh.rotation.y = rotY;
     this.root.add(mesh);
 
-    // Golden floor marker ring
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.58, 0.72, 20),
-      new THREE.MeshBasicMaterial({ color: 0xe1b860, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+      new THREE.RingGeometry(0.58, 0.72, 24),
+      new THREE.MeshBasicMaterial({ color: 0xebc25c, transparent: true, opacity: 0.62, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(x, 0.04, z);
     this.root.add(ring);
 
-    this.interactables.push({
-      id,
-      type: actionType,
-      label,
-      sublabel,
-      x,
-      z,
-      radius: 2.35,
-      mesh,
-    });
+    this.interactables.push({ id, type: actionType, label, sublabel, x, z, radius: 2.35, mesh });
   }
 
   _spawnStrollers(loc) {
@@ -657,10 +910,9 @@ export class Town3DBuilder {
     });
   }
 
-  _spawnTreasureChests(loc, state) {
+  _spawnTreasureChests(loc, state, goldMat) {
     const chests = getTownChests(loc);
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6e3d1a, roughness: 0.72 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.28, metalness: 0.78 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b3818, roughness: 0.62 });
 
     chests.forEach((c) => {
       const opened = !!(state.openedChests && state.openedChests[c.id]);
@@ -683,10 +935,9 @@ export class Town3DBuilder {
       lidPivot.add(lid, lock);
       if (opened) lidPivot.rotation.x = -1.25;
 
-      // Subtle glowing beacon for unopened chest
       const glow = new THREE.Mesh(
-        new THREE.RingGeometry(0.62, 0.78, 18),
-        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: opened ? 0 : 0.78, side: THREE.DoubleSide })
+        new THREE.RingGeometry(0.62, 0.78, 22),
+        new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: opened ? 0 : 0.9, side: THREE.DoubleSide })
       );
       glow.rotation.x = -Math.PI / 2;
       glow.position.y = 0.04;
@@ -723,10 +974,9 @@ export class Town3DBuilder {
     for (const m of this.playerMeshes) this.root.remove(m);
     this.playerMeshes = [];
 
-    // Show up to 3 leading heroes walking together in town so alleys stay spacious!
     activeGenerals.slice(0, 3).forEach((g, idx) => {
       const m = createHeroicGeneralMesh(g.appearance, g.weaponType, { id: g.id, scale: 0.96 });
-      m.position.set(this.playerPos.x, 0, this.playerPos.z + idx * 1.1);
+      m.position.set(this.playerPos.x, 0, this.playerPos.z + idx * 1.15);
       this.root.add(m);
       this.playerMeshes.push(m);
     });
@@ -759,7 +1009,10 @@ export class Town3DBuilder {
   }
 
   update(dt, elapsed, isMoving, facingAngle, camera) {
-    // Breadcrumb trail for walking heroes
+    if (this.skyDome?.material?.uniforms?.uTime) {
+      this.skyDome.material.uniforms.uTime.value = elapsed;
+    }
+
     const head = this.pathHistory[0];
     if (!head || Math.hypot(this.playerPos.x - head.x, this.playerPos.z - head.z) > 0.14) {
       this.pathHistory.unshift({ x: this.playerPos.x, z: this.playerPos.z, rotY: facingAngle });
@@ -782,12 +1035,9 @@ export class Town3DBuilder {
       if (mesh.userData.leftArm) {
         mesh.userData.leftArm.rotation.x = -stride * 0.35;
       }
-      if (mesh.userData.cape) {
-        mesh.userData.cape.rotation.x = 0.16 + (isMoving ? 0.25 : 0) + Math.sin(elapsed * 4 + idx) * 0.08;
-      }
+      animateHeroCloth(mesh, elapsed, isMoving ? 0.9 : 0.15);
     });
 
-    // Update strolling townsfolk
     this.strollers.forEach((s, idx) => {
       s.t += dt * 0.085 * s.dir;
       if (s.t >= 1) { s.t = 1; s.dir = -1; }
@@ -795,29 +1045,28 @@ export class Town3DBuilder {
       const nx = THREE.MathUtils.lerp(s.ax, s.bx, s.t);
       const nz = THREE.MathUtils.lerp(s.az, s.bz, s.t);
       const angle = Math.atan2(nx - s.mesh.position.x, nz - s.mesh.position.z);
-      s.mesh.position.set(nx, Math.abs(Math.sin(elapsed * 7 + idx)) * 0.06, nz);
+      s.mesh.position.set(nx, Math.abs(Math.sin(elapsed * 7 + idx)) * 0.05, nz);
       s.mesh.rotation.y = angle;
       if (s.mesh.userData.leftLeg && s.mesh.userData.rightLeg) {
         const sw = Math.sin(elapsed * 7 + idx) * 0.4;
         s.mesh.userData.leftLeg.rotation.x = sw;
         s.mesh.userData.rightLeg.rotation.x = -sw;
       }
-      // Keep interactable position synced to strolling NPC
+      animateHeroCloth(s.mesh, elapsed, 0.4);
       const inter = this.interactables.find((i) => i.strollerIdx === idx);
       if (inter) { inter.x = nx; inter.z = nz; }
     });
 
-    // Sway lanterns
     this.lanterns.forEach(({ group, phase }) => {
       group.rotation.z = Math.sin(elapsed * 2.1 + phase) * 0.1;
     });
-
-    // Flicker forge firelight
+    this.banners.forEach(({ mesh, phase }) => {
+      mesh.rotation.y = Math.sin(elapsed * 3.0 + phase) * 0.18;
+    });
     if (this.forgeLight) {
-      this.forgeLight.intensity = 2.4 + Math.sin(elapsed * 14) * 0.5;
+      this.forgeLight.intensity = 3.2 + Math.sin(elapsed * 14) * 0.7;
     }
 
-    // Drift blossoms
     this.petals.forEach((pt) => {
       pt.mesh.position.y -= dt * pt.speed;
       pt.mesh.position.x += Math.sin(elapsed + pt.sway) * dt * 0.45;
@@ -830,14 +1079,13 @@ export class Town3DBuilder {
       }
     });
 
-    // Third-person immersive 3D town camera
     const targetCamX = THREE.MathUtils.clamp(this.playerPos.x * 0.88, -14, 14);
-    const targetCamY = 8.4;
-    const targetCamZ = this.playerPos.z + 9.4;
+    const targetCamY = 8.0;
+    const targetCamZ = this.playerPos.z + 9.2;
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.14);
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, 0.14);
     camera.position.z = THREE.MathUtils.lerp(camera.position.z, targetCamZ, 0.14);
-    camera.lookAt(this.playerPos.x, 1.35, this.playerPos.z - 1.2);
+    camera.lookAt(this.playerPos.x, 1.45, this.playerPos.z - 1.4);
   }
 
   clear() {
@@ -847,10 +1095,12 @@ export class Town3DBuilder {
     this.colliders = [];
     this.interactables = [];
     this.lanterns = [];
+    this.banners = [];
     this.strollers = [];
     this.petals = [];
     this.playerMeshes = [];
     this.chestMeshes.clear();
     this.forgeLight = null;
+    this.skyDome = null;
   }
 }

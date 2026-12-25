@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getArmorPBRTextures,
+  getSilkBrocadeTextures,
+  createHeroFaceTexture,
+} from './aaaMaterials.js';
 
 /**
  * Signature Dynasty Warriors (三國無雙) Musou Rage Arts per hero
@@ -113,13 +118,32 @@ export function getMusouArt(generalId) {
 }
 
 /**
- * Dynasty Warriors (三國無雙) Heroic Articulated 3D Character Factory
- * Features:
- * - Athletic heroic proportions (sculpted chest cuirass, waist sash, battle skirt tassets)
- * - Articulated upper/lower limbs for fluid stride & martial weapon swings
- * - Ornate flared pauldrons, flowing multi-piece war cape & ribbons
- * - Distinctive character silhouettes (Guan Yu beard & dragon guandao, Lu Bu twin pheasant plumes & halberd,
- *   Zhuge Liang scholar crown & crane robe, Zhao Yun silver dragon armor, Zhang Fei serpent spear, etc.)
+ * Real-time AAA Cloth Simulation helper for hero war capes
+ */
+export function animateHeroCloth(mesh, elapsed, speedBoost = 0) {
+  const capeMesh = mesh?.userData?.capeMesh;
+  if (!capeMesh || !capeMesh.userData.basePos) return;
+  const pos = capeMesh.geometry.attributes.position;
+  const base = capeMesh.userData.basePos;
+  const phase = mesh.id * 0.37;
+  const amp = 0.085 + speedBoost * 0.12;
+  const freq = 4.2 + speedBoost * 4.5;
+
+  for (let i = 0; i < pos.count; i++) {
+    const bx = base[i * 3];
+    const by = base[i * 3 + 1];
+    const bz = base[i * 3 + 2];
+    const hemT = Math.max(0, Math.min(1, (0.58 - by) / 1.16));
+    const wave = Math.sin(elapsed * freq - hemT * 4.2 + bx * 2.5 + phase) * amp * hemT;
+    pos.setZ(i, bz - speedBoost * 0.28 * hemT + wave);
+  }
+  pos.needsUpdate = true;
+}
+
+/**
+ * AAA Dynasty Warriors: Origins / Wo Long Style Articulated Heroic 3D Character Builder
+ * Uses real procedural PBR 山文甲 lamellar armor, 蜀錦 brocade silk, painted faces,
+ * metallic reflections (IBL), sculpted layered pauldrons, flowing cloth cape, and glowing weapon trails.
  */
 export function createHeroicGeneralMesh(appearance = {}, weaponType = 'sword', options = {}) {
   const {
@@ -135,84 +159,116 @@ export function createHeroicGeneralMesh(appearance = {}, weaponType = 'sword', o
   const scale = options.scale || 1;
   const isBoss = !!options.isBoss;
   const isFemale = id === 'sunshangxiang';
-  const isStrategist = weaponType === 'fan' || id === 'zhugeliang' || id === 'pangtong' || id === 'simayi_changan' || id === 'simayi_final' || id === 'zhangjiao' || id === 'jianyong' || id === 'luxun';
+  const isOld = id === 'huangzhong' || id === 'huangzhong_boss' || id === 'zhangjiao';
+  const isFierce = id === 'zhangfei' || id === 'lvbu' || id === 'huaxiong' || id === 'dianwei' || id === 'xuchu' || id === 'weiyan' || id === 'dongzhuo';
+  const isStrategist =
+    weaponType === 'fan' ||
+    id === 'zhugeliang' ||
+    id === 'pangtong' ||
+    id === 'simayi_changan' ||
+    id === 'simayi_final' ||
+    id === 'zhangjiao' ||
+    id === 'jianyong' ||
+    id === 'luxun';
+
+  const armorTex = getArmorPBRTextures();
+  const silkTex = getSilkBrocadeTextures();
 
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
-  // Materials
+  // === AAA PBR MATERIALS ===
   const armorMat = new THREE.MeshStandardMaterial({
     color: armor,
-    roughness: 0.34,
-    metalness: 0.45,
+    map: isStrategist ? silkTex.map : armorTex.map,
+    bumpMap: isStrategist ? silkTex.bumpMap : armorTex.bumpMap,
+    bumpScale: isStrategist ? 0.015 : 0.035,
+    roughnessMap: isStrategist ? null : armorTex.roughnessMap,
+    roughness: isStrategist ? 0.56 : 0.34,
+    metalness: isStrategist ? 0.14 : 0.68,
   });
-  const darkMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x24262b,
-    roughness: 0.42,
-    metalness: 0.62,
-  });
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xe0b752,
-    roughness: 0.24,
-    metalness: 0.78,
-  });
-  const clothMat = new THREE.MeshStandardMaterial({
-    color: cape,
+
+  const underSuitMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2026,
+    map: silkTex.map,
     roughness: 0.72,
-    metalness: 0.08,
+    metalness: 0.2,
+  });
+
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xefc660,
+    roughness: 0.2,
+    metalness: 0.92,
+  });
+
+  const silkMat = new THREE.MeshStandardMaterial({
+    color: cape,
+    map: silkTex.map,
+    bumpMap: silkTex.bumpMap,
+    bumpScale: 0.014,
+    roughness: 0.58,
+    metalness: 0.12,
     side: THREE.DoubleSide,
   });
+
   const skinMat = new THREE.MeshStandardMaterial({
     color: skin,
-    roughness: 0.58,
+    roughness: 0.55,
+    metalness: 0.02,
   });
+
   const hairMat = new THREE.MeshStandardMaterial({
-    color: id === 'huangzhong' || id === 'huangzhong_boss' ? 0xdde2e8 : 0x1a1718,
-    roughness: 0.82,
+    color: isOld ? 0xe0e6ed : 0x151316,
+    roughness: 0.62,
+    metalness: 0.12,
   });
+
   const plumeMat = new THREE.MeshStandardMaterial({
     color: plume,
-    roughness: 0.5,
+    roughness: 0.42,
     emissive: plume,
-    emissiveIntensity: 0.14,
+    emissiveIntensity: 0.25,
   });
 
-  // Ground shadow
+  // Soft Ground Contact Shadow
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.5, 20),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
+    new THREE.CircleGeometry(0.55, 24),
+    new THREE.MeshBasicMaterial({ color: 0x050404, transparent: true, opacity: 0.38, depthWrite: false })
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.025;
+  shadow.position.y = 0.02;
   root.add(shadow);
 
-  // === LEGS (Articulated thighs + armored greaves + war boots) ===
+  // === ARTICULATED ARMORED LEGS ===
   const createLeg = (xSign) => {
     const legPivot = new THREE.Group();
-    legPivot.position.set(xSign * 0.14, 0.72, 0);
+    legPivot.position.set(xSign * 0.145, 0.78, 0);
 
-    const thigh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095, 0.08, 0.36, 8),
-      darkMetalMat
-    );
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.22, 6, 12), underSuitMat);
     thigh.position.y = -0.18;
     thigh.castShadow = true;
 
-    const kneeGuard = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), goldMat);
-    kneeGuard.position.set(0, -0.35, 0.05);
+    const thighPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.24, 10, 1, true, -Math.PI * 0.65, Math.PI * 1.3), armorMat);
+    thighPlate.position.y = -0.16;
 
-    const greave = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.078, 0.068, 0.34, 8),
-      armorMat
-    );
-    greave.position.y = -0.52;
+    const kneeGuard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.082, 0), goldMat);
+    kneeGuard.scale.set(0.95, 1.15, 0.8);
+    kneeGuard.position.set(0, -0.37, 0.055);
+
+    const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.34, 12), armorMat);
+    greave.position.y = -0.54;
     greave.castShadow = true;
 
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.24), darkMetalMat);
-    boot.position.set(0, -0.68, 0.04);
+    const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.12, 6, 10), underSuitMat);
+    boot.rotation.x = Math.PI / 2;
+    boot.position.set(0, -0.71, 0.05);
 
-    legPivot.add(thigh, kneeGuard, greave, boot);
+    const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), goldMat);
+    bootToe.scale.set(1, 0.75, 1.15);
+    bootToe.position.set(0, -0.72, 0.12);
+
+    legPivot.add(thigh, thighPlate, kneeGuard, greave, boot, bootToe);
     return legPivot;
   };
 
@@ -220,408 +276,446 @@ export function createHeroicGeneralMesh(appearance = {}, weaponType = 'sword', o
   const rightLeg = createLeg(1);
   body.add(leftLeg, rightLeg);
 
-  // === PELVIS & BATTLE TASSETS (戰裙甲片 / 袍擺) ===
-  const waist = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.19, 0.22, 0.16, 10),
-    darkMetalMat
-  );
-  waist.position.y = 0.78;
+  // === WAIST, ORNATE IMPERIAL BELT, JADE PENDANT & LAYERED BATTLE SKIRT ===
+  const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.22, 0.18, 14), underSuitMat);
+  waist.position.y = 0.84;
   body.add(waist);
 
-  const belt = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.042, 6, 14), goldMat);
-  belt.rotation.x = Math.PI / 2;
-  belt.position.y = 0.81;
-  body.add(belt);
+  const sashBelt = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.048, 8, 20), silkMat);
+  sashBelt.rotation.x = Math.PI / 2;
+  sashBelt.position.y = 0.87;
+  body.add(sashBelt);
 
-  const beltBuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), goldMat);
-  beltBuckle.position.set(0, 0.81, 0.23);
-  body.add(beltBuckle);
+  const goldClasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 1), goldMat);
+  goldClasp.scale.set(1.2, 0.9, 0.55);
+  goldClasp.position.set(0, 0.87, 0.23);
+  body.add(goldClasp);
 
-  // Front & side armored tassets / flowing robe skirt
-  const skirtLen = isStrategist ? 0.56 : 0.42;
-  const frontSkirt = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, skirtLen, 0.04),
-    isStrategist ? armorMat : clothMat
+  // Layered Front Brocade Tabard & Hanging Jade Pendant (玉佩)
+  const skirtLen = isStrategist ? 0.62 : 0.46;
+  const frontTabard = new THREE.Mesh(new THREE.BoxGeometry(0.24, skirtLen, 0.032), silkMat);
+  frontTabard.position.set(0, 0.84 - skirtLen * 0.5, 0.195);
+  frontTabard.rotation.x = -0.14;
+  frontTabard.castShadow = true;
+  body.add(frontTabard);
+
+  const jadePendant = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.052, 0),
+    new THREE.MeshStandardMaterial({ color: 0x3ee09c, emissive: 0x168a5c, emissiveIntensity: 0.4, roughness: 0.15, metalness: 0.2 })
   );
-  frontSkirt.position.set(0, 0.78 - skirtLen * 0.5, 0.18);
-  frontSkirt.rotation.x = -0.14;
-  body.add(frontSkirt);
+  jadePendant.position.set(0.16, 0.72, 0.18);
+  body.add(jadePendant);
 
-  const skirtTrim = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.05, 0.05), goldMat);
-  skirtTrim.position.set(0, 0.78 - skirtLen + 0.03, 0.19 + skirtLen * 0.12);
-  body.add(skirtTrim);
-
+  // Layered Side Armored Tassets (甲裙)
   [-1, 1].forEach((s) => {
-    const tasset = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, isStrategist ? 0.52 : 0.34, 0.26),
-      armorMat
-    );
-    tasset.position.set(s * 0.24, 0.62, 0);
-    tasset.rotation.z = s * 0.16;
-    body.add(tasset);
+    const tassetUpper = new THREE.Mesh(new THREE.BoxGeometry(0.06, isStrategist ? 0.56 : 0.36, 0.28), armorMat);
+    tassetUpper.position.set(s * 0.245, 0.68, 0);
+    tassetUpper.rotation.z = s * 0.18;
+    const tassetRim = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.045, 0.29), goldMat);
+    tassetRim.position.set(s * 0.275, isStrategist ? 0.42 : 0.52, 0);
+    body.add(tassetUpper, tassetRim);
   });
 
-  // === HEROIC TORSO (V-tapered Dynasty Warriors cuirass!) ===
-  const chestTopR = isFemale ? 0.2 : isStrategist ? 0.22 : 0.27;
+  // === SCULPTED HEROIC TORSO (V-Tapered PBR 山文甲 Breastplate) ===
+  const chestTopR = isFemale ? 0.2 : isStrategist ? 0.225 : 0.285;
   const chestBotR = isFemale ? 0.15 : 0.19;
-  const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(chestTopR, chestBotR, 0.52, 10),
-    armorMat
-  );
-  torso.position.y = 1.1;
-  torso.scale.set(1.12, 1, 0.78);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(chestTopR, chestBotR, 0.54, 16), armorMat);
+  torso.position.y = 1.18;
+  torso.scale.set(1.14, 1, 0.78);
   torso.castShadow = true;
   body.add(torso);
 
-  // Imperial Chest Medallion (護心鏡) & Diagonal Sash
-  const medallion = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 12), goldMat);
-  medallion.rotation.x = Math.PI / 2;
-  medallion.position.set(0, 1.15, 0.21);
-  body.add(medallion);
+  // Sculpted Pectoral Armor Plate + Embossed Gold Heart-Mirror (護心鏡)
+  const pecPlate = new THREE.Mesh(new THREE.SphereGeometry(chestTopR * 0.85, 14, 10, 0, Math.PI, 0.2, Math.PI * 0.6), armorMat);
+  pecPlate.position.set(0, 1.24, 0.05);
+  pecPlate.scale.set(1.12, 0.75, 0.85);
+  body.add(pecPlate);
 
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.038, 6, 12), goldMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.36;
+  const medallionRing = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 18), goldMat);
+  medallionRing.position.set(0, 1.24, 0.235);
+  const medallionCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.095, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xf6d476, roughness: 0.16, metalness: 0.96 })
+  );
+  medallionCore.scale.set(1, 1, 0.35);
+  medallionCore.position.set(0, 1.24, 0.225);
+  body.add(medallionRing, medallionCore);
+
+  // High Armored Imperial Collar
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.19, 0.11, 14, 1, true, Math.PI * 0.25, Math.PI * 1.5), goldMat);
+  collar.position.set(0, 1.44, -0.02);
+  collar.rotation.y = Math.PI;
   body.add(collar);
 
-  // === FLARED DYNASTY WARRIORS PAULDRONS (飛翼吞獸肩甲) ===
+  // === MULTI-LAYERED BEAST-HEAD PAULDRONS (三國無雙吞獸飛翼肩甲) ===
   [-1, 1].forEach((s) => {
-    const pauldronGroup = new THREE.Group();
-    pauldronGroup.position.set(s * (chestTopR + 0.07), 1.32, 0);
+    const pg = new THREE.Group();
+    pg.position.set(s * (chestTopR + 0.08), 1.4, 0);
 
     const pMain = new THREE.Mesh(
-      new THREE.SphereGeometry(isStrategist ? 0.13 : 0.17, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      new THREE.SphereGeometry(isStrategist ? 0.135 : 0.19, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
       armorMat
     );
-    pMain.scale.set(1.15, 0.85, 1.05);
-    pMain.rotation.z = -s * 0.35;
+    pMain.scale.set(1.22, 0.82, 1.08);
+    pMain.rotation.z = -s * 0.38;
     pMain.castShadow = true;
 
-    const pRim = new THREE.Mesh(new THREE.TorusGeometry(isStrategist ? 0.12 : 0.15, 0.025, 6, 10), goldMat);
-    pRim.rotation.x = Math.PI / 2;
-    pRim.rotation.y = s * 0.35;
-    pRim.position.y = 0.02;
+    const pTrim = new THREE.Mesh(new THREE.TorusGeometry(isStrategist ? 0.13 : 0.175, 0.024, 8, 16), goldMat);
+    pTrim.rotation.x = Math.PI / 2;
+    pTrim.rotation.y = s * 0.38;
+    pTrim.position.y = 0.015;
 
-    pauldronGroup.add(pMain, pRim);
+    pg.add(pMain, pTrim);
 
-    // Heroic flared shoulder wing/spike for fierce warriors
     if (!isStrategist) {
-      const wing = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 4), goldMat);
-      wing.position.set(s * 0.12, 0.1, 0);
-      wing.rotation.z = -s * 0.9;
-      pauldronGroup.add(wing);
+      // Second layered lamellar shoulder plate + golden dragon horn wing
+      const pLower = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.24), armorMat);
+      pLower.position.set(s * 0.09, -0.09, 0);
+      pLower.rotation.z = -s * 0.55;
+
+      const wingCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.06, 0.06, 0),
+        new THREE.Vector3(s * 0.22, 0.18, -0.04),
+        new THREE.Vector3(s * 0.28, 0.28, -0.08),
+      ]);
+      const wing = new THREE.Mesh(new THREE.TubeGeometry(wingCurve, 8, 0.032, 6, false), goldMat);
+      pg.add(pLower, wing);
     }
-    body.add(pauldronGroup);
+    body.add(pg);
   });
 
-  // === FLOWING WAR CAPE & FLOATING RIBBON SASH (無雙飄逸披風) ===
+  // === DYNAMIC SUBDIVIDED SILK WAR CAPE (Animated Cloth Wave!) ===
   const capePivot = new THREE.Group();
-  capePivot.position.set(0, 1.34, -0.16);
-  const capeGeo = new THREE.PlaneGeometry(0.62, 1.08, 2, 3);
-  // Slight dramatic arch outward
+  capePivot.position.set(0, 1.42, -0.17);
+  const capeGeo = new THREE.PlaneGeometry(0.68, 1.16, 6, 8);
   const cPos = capeGeo.attributes.position;
   for (let i = 0; i < cPos.count; i++) {
     const y = cPos.getY(i);
-    const t = (0.54 - y) / 1.08; // 0 at top, 1 at hem
-    cPos.setX(i, cPos.getX(i) * (0.7 + t * 0.55));
-    cPos.setZ(i, -t * 0.24);
+    const t = (0.58 - y) / 1.16;
+    cPos.setX(i, cPos.getX(i) * (0.68 + t * 0.62));
+    cPos.setZ(i, -t * 0.26);
   }
   capeGeo.computeVertexNormals();
-  const capeMesh = new THREE.Mesh(capeGeo, clothMat);
-  capeMesh.position.y = -0.54;
+  const capeMesh = new THREE.Mesh(capeGeo, silkMat);
+  capeMesh.position.y = -0.58;
   capeMesh.castShadow = true;
+  capeMesh.userData.basePos = new Float32Array(cPos.array);
   capePivot.add(capeMesh);
   body.add(capePivot);
 
-  // === ARTICULATED ARMS + WEAPON ===
+  // === ARTICULATED ARMS & ARMORED GAUNTLETS ===
   const createArm = (xSign) => {
     const armPivot = new THREE.Group();
-    armPivot.position.set(xSign * (chestTopR + 0.09), 1.28, 0);
+    armPivot.position.set(xSign * (chestTopR + 0.1), 1.36, 0);
 
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.3, 8), armorMat);
+    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.2, 6, 10), armorMat);
     upper.position.y = -0.15;
     upper.castShadow = true;
 
-    const vambrace = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.056, 0.28, 8), goldMat);
-    vambrace.position.y = -0.4;
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.072, 8, 8), goldMat);
+    elbow.position.y = -0.29;
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 8), skinMat);
-    hand.position.y = -0.56;
+    const gauntlet = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.28, 10), goldMat);
+    gauntlet.position.y = -0.44;
+    gauntlet.castShadow = true;
 
-    armPivot.add(upper, vambrace, hand);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 10), skinMat);
+    hand.position.y = -0.6;
+
+    armPivot.add(upper, elbow, gauntlet, hand);
     return armPivot;
   };
 
   const leftArm = createArm(-1);
   const rightArm = createArm(1);
-  rightArm.rotation.x = -0.42; // Weapon-ready stance
-  leftArm.rotation.x = 0.12;
+  rightArm.rotation.x = -0.46;
+  leftArm.rotation.x = 0.14;
   body.add(leftArm, rightArm);
 
-  // === HEAD, FACE, HAIR, BEARD & ICONIC HEADGEAR ===
+  // === SCULPTED HEAD + HIGH-RES PAINTED AAA FACE TEXTURE ===
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.56, 0);
+  headGroup.position.set(0, 1.66, 0);
   body.add(headGroup);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.14, 8), skinMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.088, 0.15, 10), skinMat);
   neck.position.y = -0.12;
   headGroup.add(neck);
 
-  // Sculpted slightly oval heroic head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.185, 14, 12), skinMat);
-  head.scale.set(0.92, 1.08, 0.96);
+  const faceTex = createHeroFaceTexture({
+    skinHex: skin,
+    isFemale,
+    isFierce,
+    isOld,
+    hasBeard: beard,
+  });
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: faceTex,
+    roughness: 0.48,
+    metalness: 0.02,
+  });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 24, 18), faceMat);
+  head.scale.set(0.92, 1.1, 0.96);
+  // Rotate -PI/2 around Y so UV center (u=0.5) faces directly forward (+Z)!
+  head.rotation.y = -Math.PI / 2;
   head.castShadow = true;
   headGroup.add(head);
 
-  // Hair base (back & sides)
+  // Sculpted Hair Volume & Flowing Side Locks
   const hairBack = new THREE.Mesh(
-    new THREE.SphereGeometry(0.195, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
+    new THREE.SphereGeometry(0.204, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
     hairMat
   );
-  hairBack.position.set(0, 0.03, -0.02);
-  hairBack.rotation.x = -0.25;
+  hairBack.position.set(0, 0.035, -0.025);
+  hairBack.rotation.x = -0.28;
   headGroup.add(hairBack);
 
-  // Expressive Eyes & Sharp Dynasty Warriors Brows
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x161210 });
-  const browMat = new THREE.MeshBasicMaterial({ color: id === 'huangzhong' || id === 'huangzhong_boss' ? 0xdde2e8 : 0x181412 });
   [-1, 1].forEach((s) => {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.025, 0.02), eyeMat);
-    eye.position.set(s * 0.06, 0.01, 0.168);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.018, 0.02), browMat);
-    brow.position.set(s * 0.06, 0.046, 0.172);
-    brow.rotation.z = -s * 0.18;
-    headGroup.add(eye, brow);
+    const lock = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.24, 6), hairMat);
+    lock.rotation.x = Math.PI;
+    lock.position.set(s * 0.155, -0.05, 0.03);
+    lock.rotation.z = s * 0.15;
+    headGroup.add(lock);
   });
 
-  // Iconic Beards (關羽長美髯 / 張飛虬髯 / 曹操 / 黃忠白鬚 / 張角)
+  // Sculpted Heroic Beards (關羽長美髯 / 張飛虬髯 / 黃忠 / 曹操 / 張角)
   if (beard) {
     const isLongBeard = id === 'guanyu' || id === 'zhangjiao';
-    const bLen = isLongBeard ? 0.34 : 0.18;
-    const beardMesh = new THREE.Mesh(
-      new THREE.ConeGeometry(isLongBeard ? 0.075 : 0.1, bLen, 7),
-      hairMat
-    );
+    const bLen = isLongBeard ? 0.38 : 0.2;
+    const beardGeo = new THREE.ConeGeometry(isLongBeard ? 0.072 : 0.098, bLen, 10);
+    const beardMesh = new THREE.Mesh(beardGeo, hairMat);
     beardMesh.rotation.x = Math.PI;
-    beardMesh.position.set(0, -0.14 - bLen * 0.35, 0.14);
+    beardMesh.position.set(0, -0.15 - bLen * 0.32, 0.145);
     headGroup.add(beardMesh);
   }
 
-  // Helmet / Crown / Scholar Hat
+  // Ornate Character-Specific War Helmet / Imperial Crown / Scholar Guan-Jin
   const helmetMat = new THREE.MeshStandardMaterial({
     color: helmet,
-    roughness: 0.28,
-    metalness: 0.62,
+    map: armorTex.map,
+    bumpMap: armorTex.bumpMap,
+    bumpScale: 0.02,
+    roughness: 0.22,
+    metalness: 0.8,
   });
 
   if (id === 'zhugeliang' || id === 'simayi_changan' || id === 'simayi_final' || id === 'jianyong' || id === 'xushu') {
-    // Tall scholar Guan-jin crown (綸巾)
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 0.24, 8), helmetMat);
-    cap.position.y = 0.2;
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.024, 6, 12), goldMat);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.175, 0.25, 12), helmetMat);
+    cap.position.y = 0.21;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.024, 8, 16), goldMat);
     band.rotation.x = Math.PI / 2;
-    band.position.y = 0.1;
-    const jadePin = new THREE.Mesh(new THREE.OctahedronGeometry(0.04, 0), new THREE.MeshStandardMaterial({ color: 0x38d996, emissive: 0x1e8a5c, emissiveIntensity: 0.35 }));
-    jadePin.position.set(0, 0.15, 0.16);
+    band.position.y = 0.11;
+    const jadePin = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.045, 0),
+      new THREE.MeshStandardMaterial({ color: 0x38e89e, emissive: 0x16a34a, emissiveIntensity: 0.55 })
+    );
+    jadePin.position.set(0, 0.16, 0.165);
     headGroup.add(cap, band, jadePin);
   } else if (id === 'lvbu') {
-    // Iconic Lu Bu Golden Crown + Twin Curved Pheasant Tail Plumes (雉雞翎)!
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.18, 6), goldMat);
-    crown.position.y = 0.19;
+    // Lu Bu Imperial Golden Crown + Towering Dual Pheasant Plumes (雙雉雞翎)
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.185, 0.2, 8), goldMat);
+    crown.position.y = 0.2;
     headGroup.add(crown);
     [-1, 1].forEach((s) => {
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.07, 0.24, -0.02),
-        new THREE.Vector3(s * 0.28, 0.56, -0.22),
-        new THREE.Vector3(s * 0.44, 0.48, -0.56),
-        new THREE.Vector3(s * 0.52, 0.18, -0.82),
+        new THREE.Vector3(s * 0.07, 0.26, -0.02),
+        new THREE.Vector3(s * 0.3, 0.62, -0.22),
+        new THREE.Vector3(s * 0.48, 0.54, -0.58),
+        new THREE.Vector3(s * 0.56, 0.2, -0.88),
       ]);
-      const plumeGeo = new THREE.TubeGeometry(curve, 12, 0.022, 5, false);
-      const feather = new THREE.Mesh(plumeGeo, plumeMat);
+      const feather = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.022, 6, false), plumeMat);
       headGroup.add(feather);
     });
   } else if (id === 'guanyu') {
-    // Guan Yu's Iconic Green War Turban + Gold Headband + Flowing Tails
-    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.185, 0.14, 10), helmetMat);
-    wrap.position.y = 0.15;
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.182, 0.025, 6, 14), goldMat);
+    // Guan Yu Iconic Emerald Silk War-Wrap + Engraved Gold Headband + Flowing Ribbons
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.19, 0.15, 14), helmetMat);
+    wrap.position.y = 0.155;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.188, 0.026, 8, 18), goldMat);
     band.rotation.x = Math.PI / 2;
     band.position.y = 0.11;
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.03), helmetMat);
-    tail.position.set(0, 0.0, -0.21);
-    tail.rotation.x = 0.35;
-    headGroup.add(wrap, band, tail);
+    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.022), silkMat);
+    tailL.position.set(-0.04, -0.02, -0.21);
+    tailL.rotation.x = 0.38;
+    const tailR = tailL.clone();
+    tailR.position.x = 0.04;
+    headGroup.add(wrap, band, tailL, tailR);
   } else {
-    // Ornate Dynasty Warriors War Helmet with Golden Crest & Flowing Plume
+    // Detailed Dynasty Warriors General Helmet with Dragon Crest & Plume
     const helm = new THREE.Mesh(
-      new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.SphereGeometry(0.212, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
       helmetMat
     );
-    helm.position.y = 0.05;
+    helm.position.y = 0.055;
     helm.castShadow = true;
 
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.024, 6, 14), goldMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.208, 0.024, 8, 18), goldMat);
     rim.rotation.x = Math.PI / 2;
     rim.position.y = 0.06;
 
-    // Front V-crest (將軍頭冠前飾)
-    const crestL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.18, 0.02), goldMat);
-    crestL.position.set(-0.055, 0.17, 0.18);
-    crestL.rotation.z = 0.35;
-    const crestR = crestL.clone();
-    crestR.position.x = 0.055;
-    crestR.rotation.z = -0.35;
+    // Winged Gold V-Crest
+    [-1, 1].forEach((s) => {
+      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.22, 4), goldMat);
+      crest.position.set(s * 0.065, 0.19, 0.18);
+      crest.rotation.z = -s * 0.45;
+      headGroup.add(crest);
+    });
 
-    // Sweeping ponytail helmet plume
     const pCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.25, 0),
-      new THREE.Vector3(0, 0.38, -0.14),
-      new THREE.Vector3(0, 0.22, -0.36),
+      new THREE.Vector3(0, 0.26, 0),
+      new THREE.Vector3(0, 0.42, -0.15),
+      new THREE.Vector3(0, 0.24, -0.4),
     ]);
-    const pTube = new THREE.Mesh(new THREE.TubeGeometry(pCurve, 8, 0.045, 6, false), plumeMat);
-
-    headGroup.add(helm, rim, crestL, crestR, pTube);
+    const pTube = new THREE.Mesh(new THREE.TubeGeometry(pCurve, 12, 0.048, 8, false), plumeMat);
+    headGroup.add(helm, rim, pTube);
   }
 
-  // === ICONIC HEROIC WEAPONS (Larger, Dramatic Three Kingdoms Proportions!) ===
+  // === MASTERWORK THREE KINGDOMS WEAPONS (With Metallic IBL & Emissive Edge Sheen) ===
   const weaponGroup = new THREE.Group();
-  weaponGroup.position.set(0, -0.56, 0.06);
+  weaponGroup.position.set(0, -0.6, 0.06);
   rightArm.add(weaponGroup);
 
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c361c, roughness: 0.72 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x522e16, roughness: 0.65 });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: 0xeaf2f8,
-    roughness: 0.16,
-    metalness: 0.9,
-    emissive: 0x3b4d63,
-    emissiveIntensity: 0.16,
+    color: 0xf0f6fc,
+    roughness: 0.12,
+    metalness: 0.96,
+    emissive: 0x3b5978,
+    emissiveIntensity: 0.22,
   });
 
   if (weaponType === 'guandao') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 2.15, 8), woodMat);
-    shaft.position.y = 0.48;
-    const collarRing = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.14, 8), goldMat);
-    collarRing.position.y = 1.48;
-    // Curved heavy crescent blade (青龍偃月刀 / 方天畫戟)
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 2.25, 10), woodMat);
+    shaft.position.y = 0.5;
+    const dragonCollar = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), goldMat);
+    dragonCollar.position.y = 1.54;
     const bladeShape = new THREE.Shape();
     bladeShape.moveTo(0, 0);
-    bladeShape.quadraticCurveTo(0.28, 0.18, 0.22, 0.62);
-    bladeShape.lineTo(0.04, 0.78);
-    bladeShape.lineTo(-0.04, 0.55);
+    bladeShape.quadraticCurveTo(0.32, 0.22, 0.24, 0.68);
+    bladeShape.lineTo(0.04, 0.86);
+    bladeShape.lineTo(-0.04, 0.58);
     bladeShape.lineTo(-0.03, 0);
     bladeShape.closePath();
-    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01 });
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.026, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012 });
     const blade = new THREE.Mesh(bladeGeo, steelMat);
-    blade.position.set(0, 1.5, -0.012);
+    blade.position.set(0, 1.56, -0.013);
     blade.rotation.y = Math.PI / 2;
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 6), plumeMat);
-    tassel.position.set(0, 1.38, -0.08);
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.28, 8), plumeMat);
+    tassel.position.set(0, 1.42, -0.09);
     tassel.rotation.x = Math.PI;
-    weaponGroup.add(shaft, collarRing, blade, tassel);
-    weaponGroup.rotation.x = 0.7;
+    weaponGroup.add(shaft, dragonCollar, blade, tassel);
+
+    // Extra Crescent Side-Blade for Lu Bu's 方天畫戟!
+    if (id === 'lvbu') {
+      const sideBlade = blade.clone();
+      sideBlade.scale.set(0.72, 0.72, 1);
+      sideBlade.rotation.y = -Math.PI / 2;
+      sideBlade.position.set(0, 1.62, 0.013);
+      weaponGroup.add(sideBlade);
+    }
+    weaponGroup.rotation.x = 0.72;
   } else if (weaponType === 'spear') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 2.35, 8), woodMat);
-    shaft.position.y = 0.55;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 2.45, 10), woodMat);
+    shaft.position.y = 0.58;
     const spearTip =
       id === 'zhangfei'
-        ? // Wavy Serpent Spear (丈八蛇矛)
-          (() => {
+        ? (() => {
             const g = new THREE.Group();
-            for (let i = 0; i < 4; i++) {
-              const seg = new THREE.Mesh(new THREE.ConeGeometry(0.052 - i * 0.008, 0.2, 4), steelMat);
-              seg.position.set(0, 1.72 + i * 0.14, (i % 2 === 0 ? 1 : -1) * 0.03);
+            for (let i = 0; i < 5; i++) {
+              const seg = new THREE.Mesh(new THREE.ConeGeometry(0.056 - i * 0.008, 0.21, 6), steelMat);
+              seg.position.set(0, 1.76 + i * 0.135, (i % 2 === 0 ? 1 : -1) * 0.032);
               g.add(seg);
             }
             return g;
           })()
-        : new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.52, 4), steelMat);
-    if (id !== 'zhangfei') spearTip.position.y = 1.92;
-    const collarRing = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), goldMat);
-    collarRing.position.y = 1.66;
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.26, 7), plumeMat);
-    tassel.position.y = 1.54;
+        : new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.58, 6), steelMat);
+    if (id !== 'zhangfei') spearTip.position.y = 2.02;
+    const collarRing = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 1), goldMat);
+    collarRing.position.y = 1.72;
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.3, 8), plumeMat);
+    tassel.position.y = 1.58;
     tassel.rotation.x = Math.PI;
     weaponGroup.add(shaft, spearTip, collarRing, tassel);
-    weaponGroup.rotation.x = 0.72;
+    weaponGroup.rotation.x = 0.74;
   } else if (weaponType === 'fan') {
     const fanGroup = new THREE.Group();
     const featherMat = new THREE.MeshStandardMaterial({
-      color: id === 'pangtong' ? 0xf59e0b : 0xfbf8f0,
-      roughness: 0.4,
+      color: id === 'pangtong' ? 0xf7a928 : 0xfffdf5,
+      emissive: id === 'zhugeliang' ? 0x3b82f6 : 0x000000,
+      emissiveIntensity: id === 'zhugeliang' ? 0.16 : 0,
+      roughness: 0.35,
       side: THREE.DoubleSide,
     });
-    for (let i = -3; i <= 3; i++) {
-      const feather = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.42), featherMat);
-      feather.position.set(i * 0.045, 0.24, 0.02);
-      feather.rotation.z = -i * 0.16;
+    for (let i = -4; i <= 4; i++) {
+      const feather = new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.46), featherMat);
+      feather.position.set(i * 0.04, 0.26, 0.02);
+      feather.rotation.z = -i * 0.14;
       fanGroup.add(feather);
     }
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.22, 6), goldMat);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.24, 8), goldMat);
     fanGroup.add(handle);
     fanGroup.rotation.x = 0.55;
     weaponGroup.add(fanGroup);
   } else if (weaponType === 'bow') {
-    const bowArc = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 6, 16, Math.PI * 1.15), goldMat);
-    bowArc.rotation.z = -Math.PI * 0.58;
+    const bowArc = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.036, 8, 20, Math.PI * 1.18), goldMat);
+    bowArc.rotation.z = -Math.PI * 0.59;
     bowArc.position.set(0, 0.15, 0.18);
-    const bowString = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.88, 4), steelMat);
-    bowString.position.set(0, 0.15, 0.02);
+    const bowString = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.92, 4), steelMat);
+    bowString.position.set(0, 0.15, 0.01);
     weaponGroup.add(bowArc, bowString);
   } else if (weaponType === 'dual_sword') {
     const makeSword = () => {
       const sg = new THREE.Group();
-      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 6), woodMat);
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.045, 0.08), goldMat);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.22, 8), woodMat);
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.085), goldMat);
       guard.position.y = 0.12;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.08, 0.022), steelMat);
-      blade.position.y = 0.68;
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 4), steelMat);
-      tip.position.y = 1.28;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.14, 0.024), steelMat);
+      blade.position.y = 0.72;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.18, 4), steelMat);
+      tip.position.y = 1.36;
       sg.add(grip, guard, blade, tip);
       sg.rotation.x = 0.78;
       return sg;
     };
     weaponGroup.add(makeSword());
     const leftWeapon = makeSword();
-    leftWeapon.position.set(0, -0.56, 0.06);
-    leftArm.rotation.x = -0.35;
+    leftWeapon.position.set(0, -0.6, 0.06);
+    leftArm.rotation.x = -0.38;
     leftArm.add(leftWeapon);
   } else {
-    // Broadsword / Dao
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 6), woodMat);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.1), goldMat);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 8), woodMat);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.055, 0.1), goldMat);
     guard.position.y = 0.13;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.12, 0.028), steelMat);
-    blade.position.y = 0.7;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 4), steelMat);
-    tip.position.y = 1.32;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 1.18, 0.03), steelMat);
+    blade.position.y = 0.73;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.2, 4), steelMat);
+    tip.position.y = 1.4;
     weaponGroup.add(grip, guard, blade, tip);
     weaponGroup.rotation.x = 0.78;
   }
 
-  // Boss war banner + Musou golden aura ring
+  // Boss war banner + Luminous Bloom Aura Ring
   if (isBoss) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 2.5, 6), woodMat);
-    pole.position.set(-0.28, 1.25, -0.28);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 2.65, 8), woodMat);
+    pole.position.set(-0.28, 1.32, -0.3);
     const flag = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.62, 1.05),
+      new THREE.PlaneGeometry(0.68, 1.12),
       new THREE.MeshStandardMaterial({
         color: cape,
+        map: silkTex.map,
         emissive: cape,
-        emissiveIntensity: 0.24,
+        emissiveIntensity: 0.35,
         side: THREE.DoubleSide,
       })
     );
-    flag.position.set(-0.28, 1.95, -0.58);
+    flag.position.set(-0.28, 2.08, -0.64);
     flag.rotation.y = Math.PI / 2;
     body.add(pole, flag);
 
     const aura = new THREE.Mesh(
-      new THREE.RingGeometry(0.56, 0.72, 28),
+      new THREE.RingGeometry(0.6, 0.76, 32),
       new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
+        color: 0xffb72b,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.82,
         side: THREE.DoubleSide,
       })
     );
@@ -631,11 +725,11 @@ export function createHeroicGeneralMesh(appearance = {}, weaponType = 'sword', o
     root.userData.bossAura = aura;
   }
 
-  // Scale so heroic stature reads dramatically in both Overworld, Town, and Battle
   root.scale.setScalar(scale * (isBoss ? 1.16 : 1));
   root.userData.body = body;
   root.userData.weapon = weaponGroup;
   root.userData.cape = capePivot;
+  root.userData.capeMesh = capeMesh;
   root.userData.leftLeg = leftLeg;
   root.userData.rightLeg = rightLeg;
   root.userData.leftArm = leftArm;
@@ -646,7 +740,7 @@ export function createHeroicGeneralMesh(appearance = {}, weaponType = 'sword', o
 }
 
 /**
- * Create a lightweight stylized Ancient Chinese Town NPC (Innkeeper, Blacksmith, Merchant, Villager, Guard)
+ * Create a detailed Ancient Chinese Town NPC with painted face & silk robes
  */
 export function createTownNPCMesh(role = 'villager') {
   const presets = {
@@ -668,9 +762,8 @@ export function createTownNPCMesh(role = 'villager') {
       beard: !!p.beard,
     },
     p.weapon,
-    { scale: 0.92 }
+    { scale: 0.94 }
   );
-  // Hide weapon for unarmed townsfolk
   if (role === 'villager' || role === 'inn' || role === 'merchant') {
     if (mesh.userData.weapon) mesh.userData.weapon.visible = false;
   }
