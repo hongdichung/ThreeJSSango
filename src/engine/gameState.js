@@ -21,6 +21,7 @@ export class GameState {
     this.gold = 320;
     this.chapter = 1;
     this.completedSteps = {}; // e.g. { 'ch1_guangzong': true, 'ch2_hulaoguan': true }
+    this.openedChests = {};
     this.unified = false;
 
     // City ownership map
@@ -277,6 +278,16 @@ export class GameState {
     return { owned: owned.length, total: conquerable.length };
   }
 
+  claimChest(chestData) {
+    if (!chestData || this.openedChests[chestData.id]) return false;
+    this.openedChests[chestData.id] = true;
+    if (chestData.gold) this.gold += chestData.gold;
+    if (chestData.item) {
+      this.inventory[chestData.item] = (this.inventory[chestData.item] || 0) + (chestData.itemQty || 1);
+    }
+    return true;
+  }
+
   // Save / Load to localStorage
   save() {
     try {
@@ -286,6 +297,7 @@ export class GameState {
         gold: this.gold,
         chapter: this.chapter,
         completedSteps: this.completedSteps,
+        openedChests: this.openedChests,
         unified: this.unified,
         cityOwners: this.cityOwners,
         roster: this.roster,

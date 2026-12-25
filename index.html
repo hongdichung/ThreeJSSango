@@ -2,9 +2,9 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>吞食天地：天下歸一 — Three.js 三國 3D RPG</title>
-  <meta name="description" content="以 Three.js 打造的吞食天地風格三國 3D 角色扮演遊戲，自黃巾之亂桃園結義起兵，歷經討董、赤壁、入蜀、北伐，直至統一天下！" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>吞食天地：天下歸一 — Three.js 三國無雙風 3D RPG</title>
+  <meta name="description" content="以 Three.js 打造的吞食天地 × 三國無雙風格 3D 角色扮演遊戲，支援手機觸控搖桿、3D 實景城鎮漫步與無雙奧義，從黃巾之亂玩到統一天下！" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23b93227' stroke='%23e1b860' stroke-width='4'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23fff6e0' font-family='serif' font-weight='bold' font-size='38'%3E%E6%BC%A2%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,30 +14,44 @@
   <!-- Fullscreen Three.js 3D Viewport -->
   <canvas id="game-canvas" aria-label="吞食天地 3D 遊戲畫面"></canvas>
 
-  <!-- Floating 3D-Projected Damage/Heal Popups -->
+  <!-- Floating 3D-Projected Damage/Heal/Musou Popups -->
   <div id="popup-layer" aria-hidden="true"></div>
 
   <!-- Title Screen Overlay -->
   <section id="title-screen" class="overlay-screen">
     <div class="title-plaque">
       <div class="imperial-seal">漢</div>
-      <p class="title-eyebrow">THREE.JS 3D 三國戰略角色扮演</p>
+      <p class="title-eyebrow">THREE.JS 3D 三國無雙風戰略 RPG</p>
       <h1 class="game-title">吞食天地：天下歸一</h1>
-      <p class="title-subtitle">自中平元年黃巾之亂起兵，歷經虎牢、赤壁、入蜀、北伐，親手一統華夏九州</p>
+      <p class="title-subtitle">自黃巾之亂起兵、漫步真實 3D 古風城鎮、施展三國無雙奧義，親手平定九州一統華夏</p>
       <div class="title-actions">
         <button id="btn-new-game" class="btn-imperial btn-primary">起兵桃園（新遊戲）</button>
         <button id="btn-continue-game" class="btn-imperial btn-secondary hidden">續前征途（讀取存檔）</button>
       </div>
       <div class="title-controls-hint">
-        <span>移動：WASD / 方向鍵 / 點擊地圖</span>
-        <span>互動：Enter / 空白鍵 / 點擊按鈕</span>
+        <span>電腦：WASD／方向鍵／點擊行走・Enter 互動</span>
+        <span>手機：左側虛擬搖桿移動・點擊地圖或右側按鈕互動</span>
       </div>
     </div>
   </section>
 
   <!-- Overworld HUD -->
   <header id="overworld-hud" class="hud-layer hidden">
-    <!-- Top Left: Campaign & Army Status -->
+    <!-- Mobile Slim Top Bar (shown on <= 820px) -->
+    <div class="mobile-top-bar hud-panel">
+      <div class="mob-top-left">
+        <span id="mob-chapter-badge" class="seal-tag">第1章</span>
+        <span id="mob-stats-text" class="mob-stats-text">Lv.1 · 320金 · SP55</span>
+      </div>
+      <div class="utility-btns">
+        <button id="btn-mob-map" class="icon-btn wide-btn">地圖</button>
+        <button id="btn-mob-mute" class="icon-btn" title="音效">音</button>
+        <button id="btn-mob-save" class="icon-btn" title="存檔">存</button>
+      </div>
+    </div>
+    <div id="mob-objective-pill" class="mob-objective-pill">前往西南方【廣宗城】擊敗張角。</div>
+
+    <!-- Desktop Top Left: Campaign & Army Status -->
     <div class="hud-panel hud-top-left">
       <div class="chapter-row">
         <span id="hud-chapter-badge" class="seal-tag">第一章</span>
@@ -61,8 +75,8 @@
       </div>
     </div>
 
-    <!-- Top Right: Minimap & Quick Utility -->
-    <div class="hud-panel hud-top-right">
+    <!-- Top Right: Minimap & Quick Utility (Collapsible popover on mobile) -->
+    <div id="minimap-panel" class="hud-panel hud-top-right">
       <div class="minimap-header">
         <span id="hud-region-name">幽州・涿郡</span>
         <div class="utility-btns">
@@ -84,21 +98,64 @@
         <strong id="loc-prompt-name">涿郡城</strong>
         <span id="loc-prompt-desc">我軍城池</span>
       </div>
-      <button id="btn-enter-location" class="btn-imperial btn-primary">進城 [Enter]</button>
+      <button id="btn-enter-location" class="btn-imperial btn-primary btn-sm">進城</button>
     </div>
 
     <!-- Bottom Overworld Party Strip & Command Dock -->
     <div class="overworld-bottom">
       <div id="overworld-party-strip" class="party-mini-strip"></div>
       <nav class="command-dock" aria-label="軍務指令">
-        <button id="btn-menu-party" class="dock-btn">隊伍・編所</button>
-        <button id="btn-menu-tactics" class="dock-btn">策略・陣型</button>
-        <button id="btn-menu-items" class="dock-btn">軍資道具</button>
-        <button id="btn-menu-travel" class="dock-btn">神行傳送</button>
-        <button id="btn-menu-chronicle" class="dock-btn">征戰紀略</button>
+        <button id="btn-menu-party" class="dock-btn">編所</button>
+        <button id="btn-menu-tactics" class="dock-btn">陣型</button>
+        <button id="btn-menu-items" class="dock-btn">道具</button>
+        <button id="btn-menu-travel" class="dock-btn">傳送</button>
+        <button id="btn-menu-chronicle" class="dock-btn">紀略</button>
       </nav>
     </div>
   </header>
+
+  <!-- Explorable 3D Town HUD -->
+  <section id="town-hud" class="hud-layer hidden">
+    <div class="town-top-bar hud-panel">
+      <div class="town-title-group">
+        <span class="seal-tag">城鎮 3D</span>
+        <div>
+          <strong id="town-hud-name" class="town-name">涿郡城</strong>
+          <span id="town-hud-meta" class="town-meta">320 金 ｜ 隱藏寶箱 0/2</span>
+        </div>
+      </div>
+      <div class="town-top-actions">
+        <button id="btn-town-party" class="icon-btn wide-btn">隊伍</button>
+        <button id="btn-town-exit" class="btn-imperial btn-primary btn-sm">出城</button>
+      </div>
+    </div>
+
+    <!-- Quick Town Signpost Auto-Walk Pills -->
+    <div class="town-signposts">
+      <button class="sign-pill" data-town-walk="hall">太守府</button>
+      <button class="sign-pill" data-town-walk="inn">客棧</button>
+      <button class="sign-pill" data-town-walk="equip">武防鋪</button>
+      <button class="sign-pill" data-town-walk="items">藥鋪</button>
+      <button class="sign-pill" data-town-walk="barracks">編所校場</button>
+    </div>
+
+    <!-- Town NPC / Chest / Gate Interaction Prompt -->
+    <div id="town-interact-prompt" class="location-prompt hidden">
+      <div class="loc-prompt-info">
+        <strong id="town-prompt-label">客棧掌櫃</strong>
+        <span id="town-prompt-sub">宿屋休整</span>
+      </div>
+      <button id="btn-town-interact" class="btn-imperial btn-primary btn-sm">互動</button>
+    </div>
+  </section>
+
+  <!-- Touch Virtual Analog Joystick & Action Button (Overworld & 3D Town) -->
+  <div id="touch-controls" class="touch-controls hidden" aria-label="手機觸控操作">
+    <div id="touch-joystick" class="joystick-base">
+      <div id="touch-joystick-knob" class="joystick-knob"></div>
+    </div>
+    <button id="btn-touch-action" class="touch-action-btn hidden">互動</button>
+  </div>
 
   <!-- Battle HUD -->
   <section id="battle-hud" class="hud-layer hidden">
@@ -111,27 +168,26 @@
       <div id="battle-enemy-bar" class="enemy-cards-row"></div>
     </div>
 
-    <!-- Bottom Classic 吞食天地 Split Command & Party Panel -->
+    <!-- Bottom Classic 吞食天地 × 三國無雙 Split Command & Party Panel -->
     <div class="battle-bottom">
-      <!-- Left: 5-General Player Status -->
       <div class="battle-panel battle-party-panel">
         <div class="panel-subhead">
           <span>我軍出陣</span>
-          <span id="battle-sp-readout">謀略 SP: 30/30</span>
+          <span id="battle-sp-readout">SP: 30/30</span>
           <span id="battle-form-readout">散開陣</span>
         </div>
         <div id="battle-party-list" class="battle-party-list"></div>
       </div>
 
-      <!-- Right: Battle Log + Command Controls -->
       <div class="battle-panel battle-command-panel">
         <div id="battle-log" class="battle-log">準備迎敵！</div>
         <div id="battle-actor-prompt" class="actor-prompt">請下達指令</div>
         <div id="battle-commands-main" class="battle-cmd-grid">
           <button id="bcmd-attack" class="bcmd-btn bcmd-attack">攻擊</button>
+          <button id="bcmd-musou" class="bcmd-btn bcmd-musou" disabled>無雙 (0%)</button>
           <button id="bcmd-stratagem" class="bcmd-btn bcmd-magic">策略</button>
           <button id="bcmd-item" class="bcmd-btn bcmd-item">道具</button>
-          <button id="bcmd-defend" class="bcmd-btn">防禦</button>
+          <button id="bcmd-defend" class="bcmd-btn">蓄氣防禦</button>
           <button id="bcmd-auto" class="bcmd-btn bcmd-auto">總攻擊</button>
           <button id="bcmd-retreat" class="bcmd-btn bcmd-retreat">撤退</button>
         </div>
@@ -149,7 +205,7 @@
       </div>
       <p id="dialogue-text" class="dialogue-text"></p>
       <div class="dialogue-footer">
-        <button id="btn-dialogue-next" class="btn-imperial btn-primary">繼續 [Enter]</button>
+        <button id="btn-dialogue-next" class="btn-imperial btn-primary btn-sm">繼續 [Enter]</button>
       </div>
     </div>
   </section>

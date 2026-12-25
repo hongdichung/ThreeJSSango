@@ -11,25 +11,29 @@ import {
   getUnlockedStratagems,
   getUnlockedFormations,
 } from '../data/skills.js';
+import { getMusouArt } from '../engine/characterModels.js';
 import { audio } from '../engine/audio.js';
 
 /**
- * UI Manager: connects DOM HUD, Minimap, Battle Command UI, Town Services,
- * Barracks, Tactics, Inventory, Fast Travel, and Story Dialogues to the engines.
+ * UI Manager — supports Desktop + Mobile Responsive HUD, Virtual Touch Controls,
+ * Explorable 3D Town HUD, and Dynasty Warriors Musou Battle UI.
  */
 export class UIManager {
   constructor(state, scene3d, battle, handlers) {
     this.state = state;
     this.scene3d = scene3d;
     this.battle = battle;
-    this.handlers = handlers; // { onStartNew, onContinue, onEnterLocation, onFastTravel, onPartyChanged }
+    this.handlers = handlers;
 
     this.el = {
       titleScreen: document.getElementById('title-screen'),
       btnNewGame: document.getElementById('btn-new-game'),
       btnContinue: document.getElementById('btn-continue-game'),
       overworldHud: document.getElementById('overworld-hud'),
+      townHud: document.getElementById('town-hud'),
       battleHud: document.getElementById('battle-hud'),
+      touchControls: document.getElementById('touch-controls'),
+      btnTouchAction: document.getElementById('btn-touch-action'),
       dialogueOverlay: document.getElementById('dialogue-overlay'),
       dialogueSpeaker: document.getElementById('dialogue-speaker'),
       dialogueProgress: document.getElementById('dialogue-progress'),
@@ -47,7 +51,7 @@ export class UIManager {
       endingSummary: document.getElementById('ending-summary'),
       endingStats: document.getElementById('ending-stats'),
 
-      // Overworld HUD
+      // Overworld HUD (Desktop + Mobile)
       chapterBadge: document.getElementById('hud-chapter-badge'),
       chapterTitle: document.getElementById('hud-chapter-title'),
       chapterYear: document.getElementById('hud-chapter-year'),
@@ -60,12 +64,24 @@ export class UIManager {
       tactician: document.getElementById('hud-tactician'),
       formation: document.getElementById('hud-formation'),
       regionName: document.getElementById('hud-region-name'),
+      minimapPanel: document.getElementById('minimap-panel'),
       minimapCanvas: document.getElementById('minimap-canvas'),
       partyStrip: document.getElementById('overworld-party-strip'),
       locPrompt: document.getElementById('location-prompt'),
       locPromptName: document.getElementById('loc-prompt-name'),
       locPromptDesc: document.getElementById('loc-prompt-desc'),
       btnEnterLoc: document.getElementById('btn-enter-location'),
+      mobChapterBadge: document.getElementById('mob-chapter-badge'),
+      mobStatsText: document.getElementById('mob-stats-text'),
+      mobObjectivePill: document.getElementById('mob-objective-pill'),
+
+      // Town 3D HUD
+      townHudName: document.getElementById('town-hud-name'),
+      townHudMeta: document.getElementById('town-hud-meta'),
+      townPrompt: document.getElementById('town-interact-prompt'),
+      townPromptLabel: document.getElementById('town-prompt-label'),
+      townPromptSub: document.getElementById('town-prompt-sub'),
+      btnTownInteract: document.getElementById('btn-town-interact'),
 
       // Battle HUD
       battleTitle: document.getElementById('battle-title'),
@@ -79,6 +95,7 @@ export class UIManager {
       battleCmdMain: document.getElementById('battle-commands-main'),
       battleSubmenu: document.getElementById('battle-submenu'),
       bcmdAttack: document.getElementById('bcmd-attack'),
+      bcmdMusou: document.getElementById('bcmd-musou'),
       bcmdStratagem: document.getElementById('bcmd-stratagem'),
       bcmdItem: document.getElementById('bcmd-item'),
       bcmdDefend: document.getElementById('bcmd-defend'),
@@ -90,12 +107,27 @@ export class UIManager {
     this.dialogueIndex = 0;
     this.dialogueResolve = null;
     this.nearbyLocation = null;
+    this.nearbyTownInteractable = null;
     this.minimapBaseCanvas = null;
-    this.battleTargetingMode = null; // null | { type, skillId?, itemId? }
+    this.battleTargetingMode = null;
     this.toastTimer = null;
 
     this._prebakeMinimapTerrain();
     this._bindEvents();
+    this._updateTouchControlsVisibility();
+    window.addEventListener('resize', () => this._updateTouchControlsVisibility());
+  }
+
+  _isTouchOrMobile() {
+    return window.innerWidth <= 900 || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+  }
+
+  _updateTouchControlsVisibility() {
+    const show =
+      this._isTouchOrMobile() &&
+      !this.isOverlayBlockingMovement() &&
+      (this.scene3d.mode === 'overworld' || this.scene3d.mode === 'town');
+    this.el.touchControls.classList.toggle('hidden', !show);
   }
 
   _bindEvents() {
@@ -112,16 +144,27 @@ export class UIManager {
       this.handlers.onContinue();
     });
 
-    document.getElementById('btn-mute').addEventListener('click', (e) => {
+    const toggleMute = () => {
       const muted = audio.toggleMute();
-      e.currentTarget.textContent = muted ? '靜' : '音';
+      const label = muted ? '靜' : '音';
+      document.getElementById('btn-mute').textContent = label;
+      document.getElementById('btn-mob-mute').textContent = label;
       this.showToast(muted ? '已靜音' : '音效已開啟');
-    });
-
-    document.getElementById('btn-quick-save').addEventListener('click', () => {
+    };
+    const quickSave = () => {
       audio.sfx('click');
       this.state.save();
       this.showToast('軍情進度已儲存！');
+    };
+
+    document.getElementById('btn-mute').addEventListener('click', toggleMute);
+    document.getElementById('btn-mob-mute').addEventListener('click', toggleMute);
+    document.getElementById('btn-quick-save').addEventListener('click', quickSave);
+    document.getElementById('btn-mob-save').addEventListener('click', quickSave);
+
+    document.getElementById('btn-mob-map').addEventListener('click', () => {
+      audio.sfx('click');
+      this.el.minimapPanel.classList.toggle('mobile-open');
     });
 
     this.el.btnEnterLoc.addEventListener('click', () => {
@@ -131,41 +174,67 @@ export class UIManager {
       }
     });
 
-    document.getElementById('btn-menu-party').addEventListener('click', () => {
+    // Town 3D HUD Buttons
+    document.getElementById('btn-town-exit').addEventListener('click', () => {
+      audio.sfx('click');
+      this.handlers.onExitTown();
+    });
+    document.getElementById('btn-town-party').addEventListener('click', () => {
       audio.sfx('click');
       this.openPartyModal();
     });
-    document.getElementById('btn-menu-tactics').addEventListener('click', () => {
-      audio.sfx('click');
-      this.openTacticsModal();
+    this.el.btnTownInteract.addEventListener('click', () => {
+      if (this.nearbyTownInteractable) {
+        audio.sfx('click');
+        this.handlers.onTownInteract(this.nearbyTownInteractable);
+      }
     });
-    document.getElementById('btn-menu-items').addEventListener('click', () => {
-      audio.sfx('click');
-      this.openItemsModal();
-    });
-    document.getElementById('btn-menu-travel').addEventListener('click', () => {
-      audio.sfx('click');
-      this.openFastTravelModal();
-    });
-    document.getElementById('btn-menu-chronicle').addEventListener('click', () => {
-      audio.sfx('click');
-      this.openChronicleModal();
+    document.querySelectorAll('[data-town-walk]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        audio.sfx('click');
+        this.handlers.onTownQuickWalk(btn.dataset.townWalk);
+      });
     });
 
-    this.el.btnModalClose.addEventListener('click', () => {
+    // Touch context action button (triggers city entry OR town NPC/chest/gate interaction!)
+    this.el.btnTouchAction.addEventListener('click', () => {
       audio.sfx('click');
-      this.closeModal();
+      if (this.scene3d.mode === 'town' && this.nearbyTownInteractable) {
+        this.handlers.onTownInteract(this.nearbyTownInteractable);
+      } else if (this.scene3d.mode === 'overworld' && this.nearbyLocation) {
+        this.handlers.onEnterLocation(this.nearbyLocation);
+      }
     });
+
+    document.getElementById('btn-menu-party').addEventListener('click', () => { audio.sfx('click'); this.openPartyModal(); });
+    document.getElementById('btn-menu-tactics').addEventListener('click', () => { audio.sfx('click'); this.openTacticsModal(); });
+    document.getElementById('btn-menu-items').addEventListener('click', () => { audio.sfx('click'); this.openItemsModal(); });
+    document.getElementById('btn-menu-travel').addEventListener('click', () => { audio.sfx('click'); this.openFastTravelModal(); });
+    document.getElementById('btn-menu-chronicle').addEventListener('click', () => { audio.sfx('click'); this.openChronicleModal(); });
+
+    this.el.btnModalClose.addEventListener('click', () => { audio.sfx('click'); this.closeModal(); });
     this.el.modalOverlay.addEventListener('click', (e) => {
       if (e.target === this.el.modalOverlay) this.closeModal();
     });
 
     this.el.btnDialogueNext.addEventListener('click', () => this.advanceDialogue());
 
-    // Battle main commands
+    // Battle commands
     this.el.bcmdAttack.addEventListener('click', () => {
       audio.sfx('click');
       this._beginBattleTargetPick({ type: 'attack' });
+    });
+    this.el.bcmdMusou.addEventListener('click', () => {
+      const actor = this.battle.getSelectingUnit();
+      if (!actor || actor.musou < 100) return;
+      audio.sfx('crit');
+      const art = getMusouArt(actor.id);
+      if (art.target === 'all_enemies') {
+        this.battleTargetingMode = null;
+        this.battle.submitCommand({ type: 'musou' });
+      } else {
+        this._beginBattleTargetPick({ type: 'musou' });
+      }
     });
     this.el.bcmdStratagem.addEventListener('click', () => {
       audio.sfx('click');
@@ -191,11 +260,10 @@ export class UIManager {
       this.battle.submitCommand({ type: 'retreat' });
     });
 
-    // Ending buttons
     document.getElementById('btn-continue-free').addEventListener('click', () => {
       audio.sfx('click');
       this.el.endingScreen.classList.add('hidden');
-      this.el.overworldHud.classList.remove('hidden');
+      this.showOverworldHUD();
       audio.playBGM('overworld');
     });
     document.getElementById('btn-restart-campaign').addEventListener('click', () => {
@@ -204,24 +272,16 @@ export class UIManager {
       this.handlers.onStartNew();
     });
 
-    // Click minimap to open Fast Travel
     this.el.minimapCanvas.addEventListener('click', () => {
       audio.sfx('click');
+      this.el.minimapPanel.classList.remove('mobile-open');
       this.openFastTravelModal();
     });
   }
 
-  isModalOpen() {
-    return !this.el.modalOverlay.classList.contains('hidden');
-  }
-
-  isDialogueOpen() {
-    return !this.el.dialogueOverlay.classList.contains('hidden');
-  }
-
-  isTitleOpen() {
-    return !this.el.titleScreen.classList.contains('hidden');
-  }
+  isModalOpen() { return !this.el.modalOverlay.classList.contains('hidden'); }
+  isDialogueOpen() { return !this.el.dialogueOverlay.classList.contains('hidden'); }
+  isTitleOpen() { return !this.el.titleScreen.classList.contains('hidden'); }
 
   isOverlayBlockingMovement() {
     return (
@@ -239,18 +299,57 @@ export class UIManager {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.el.toast.classList.add('hidden');
-    }, 2400);
+    }, 2600);
   }
 
   showOverworldHUD() {
     this.el.titleScreen.classList.add('hidden');
     this.el.battleHud.classList.add('hidden');
+    this.el.townHud.classList.add('hidden');
     this.el.overworldHud.classList.remove('hidden');
     this.refreshOverworldHUD();
+    this._updateTouchControlsVisibility();
+  }
+
+  showTownHUD(loc) {
+    this.el.titleScreen.classList.add('hidden');
+    this.el.overworldHud.classList.add('hidden');
+    this.el.battleHud.classList.add('hidden');
+    this.el.townHud.classList.remove('hidden');
+    this.refreshTownHUD(loc);
+    this._updateTouchControlsVisibility();
+  }
+
+  refreshTownHUD(loc) {
+    if (!loc) return;
+    const c1 = this.state.openedChests?.[`${loc.id}_1`] ? 1 : 0;
+    const c2 = this.state.openedChests?.[`${loc.id}_2`] ? 1 : 0;
+    this.el.townHudName.textContent = `${loc.name}（${loc.region}）`;
+    this.el.townHudMeta.textContent = `軍餉 ${this.state.gold} 金 ｜ 城中寶箱 ${c1 + c2}/2`;
+  }
+
+  updateTownInteractable(item) {
+    this.nearbyTownInteractable = item;
+    if (!item) {
+      this.el.townPrompt.classList.add('hidden');
+      this.el.btnTouchAction.classList.add('hidden');
+      return;
+    }
+    this.el.townPromptLabel.textContent = item.label;
+    this.el.townPromptSub.textContent = item.sublabel || '';
+    const shortAction =
+      item.type === 'exit' ? '出城' : item.type === 'chest' ? '開箱' : item.type === 'chat' ? '交談' : '進入';
+    this.el.btnTownInteract.textContent = `${shortAction} [Enter]`;
+    this.el.townPrompt.classList.remove('hidden');
+
+    this.el.btnTouchAction.textContent = shortAction;
+    this.el.btnTouchAction.classList.remove('hidden');
   }
 
   showBattleHUD() {
     this.el.overworldHud.classList.add('hidden');
+    this.el.townHud.classList.add('hidden');
+    this.el.touchControls.classList.add('hidden');
     this.closeModal();
     this.el.battleHud.classList.remove('hidden');
     this.battleTargetingMode = null;
@@ -266,12 +365,19 @@ export class UIManager {
     const tact = this.state.getTactician();
     const form = this.state.getFormation();
 
-    this.el.chapterBadge.textContent = this.state.unified ? '天下歸一' : `第 ${ch.chapter} 章`;
+    const chBadge = this.state.unified ? '一統' : `第${ch.chapter}章`;
+    this.el.chapterBadge.textContent = chBadge;
     this.el.chapterTitle.textContent = this.state.unified ? '炎漢中興・九州一統' : ch.title.replace(/^第.章：/, '');
     this.el.chapterYear.textContent = ch.year;
-    this.el.objective.textContent = this.state.unified
-      ? '四海已定！可自由漫遊神州大地，或前往各城整軍回味征程。'
+    const objTxt = this.state.unified
+      ? '四海已定！可自由漫遊神州大地與 3D 城鎮。'
       : ch.objective;
+    this.el.objective.textContent = objTxt;
+
+    // Sync mobile slim header
+    this.el.mobChapterBadge.textContent = chBadge;
+    this.el.mobStatsText.textContent = `Lv.${this.state.level} · ${this.state.gold}金 · SP${this.state.sp}`;
+    this.el.mobObjectivePill.textContent = objTxt;
 
     this.el.level.textContent = `Lv.${this.state.level}`;
     this.el.gold.textContent = `${this.state.gold} 金`;
@@ -283,7 +389,6 @@ export class UIManager {
     this.el.tactician.textContent = tact ? tact.name : '無';
     this.el.formation.textContent = form.name;
 
-    // Party mini strip
     const party = this.state.getActiveParty();
     this.el.partyStrip.innerHTML = party
       .map((g) => {
@@ -307,6 +412,7 @@ export class UIManager {
     this.nearbyLocation = loc;
     if (!loc) {
       this.el.locPrompt.classList.add('hidden');
+      if (this.scene3d.mode === 'overworld') this.el.btnTouchAction.classList.add('hidden');
       return;
     }
     const owner = this.state.cityOwners[loc.id];
@@ -317,17 +423,19 @@ export class UIManager {
     this.el.regionName.textContent = `${loc.region}・${loc.name}`;
     this.el.locPromptName.textContent = loc.name;
     this.el.locPromptDesc.textContent = isFriendly
-      ? `我軍轄下城池（可宿屋休整、購買武防、點將編所）`
+      ? `進入 3D 實景城鎮漫步（客棧／武防／藥鋪／編所／寶箱）`
       : isShrine
       ? loc.desc
       : `${(FACTION_COLORS[owner] || FACTION_COLORS.neutral).name} 據守${loc.id === nextTarget ? ' ★ 主線戰役' : ''}`;
 
-    this.el.btnEnterLoc.textContent = isFriendly
-      ? `進城 [Enter]`
-      : isShrine
-      ? `拜訪 [Enter]`
-      : `攻城出戰 [Enter]`;
+    const btnWord = isFriendly ? '進城漫步' : isShrine ? '拜訪' : '攻城出戰';
+    this.el.btnEnterLoc.textContent = `${btnWord} [Enter]`;
     this.el.locPrompt.classList.remove('hidden');
+
+    if (this.scene3d.mode === 'overworld') {
+      this.el.btnTouchAction.textContent = isFriendly ? '進城' : isShrine ? '拜訪' : '攻城';
+      this.el.btnTouchAction.classList.remove('hidden');
+    }
   }
 
   _prebakeMinimapTerrain() {
@@ -378,8 +486,6 @@ export class UIManager {
     });
 
     const targetId = this.state.getNextTargetLocationId();
-
-    // Draw cities
     for (const loc of LOCATIONS) {
       const { px, py } = toPx(loc.x, loc.z);
       const owner = this.state.cityOwners[loc.id];
@@ -392,7 +498,6 @@ export class UIManager {
         ctx.arc(px, py, 6.5, 0, Math.PI * 2);
         ctx.stroke();
       }
-
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.arc(px, py, loc.type === 'capital' ? 4.2 : 3.2, 0, Math.PI * 2);
@@ -402,7 +507,6 @@ export class UIManager {
       ctx.stroke();
     }
 
-    // Draw player marker
     const p = toPx(this.state.playerPos.x, this.state.playerPos.z);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
@@ -421,6 +525,7 @@ export class UIManager {
     this.dialogueQueue = lines;
     this.dialogueIndex = 0;
     this.el.dialogueOverlay.classList.remove('hidden');
+    this._updateTouchControlsVisibility();
     this._renderDialogueLine();
     return new Promise((resolve) => {
       this.dialogueResolve = resolve;
@@ -441,6 +546,7 @@ export class UIManager {
     this.dialogueIndex++;
     if (this.dialogueIndex >= this.dialogueQueue.length) {
       this.el.dialogueOverlay.classList.add('hidden');
+      this._updateTouchControlsVisibility();
       const done = this.dialogueResolve;
       this.dialogueResolve = null;
       if (done) done();
@@ -450,7 +556,7 @@ export class UIManager {
   }
 
   // =========================================================================
-  // BATTLE HUD & COMMANDS
+  // BATTLE HUD (With Dynasty Warriors Musou Gauge & Signature Arts!)
   // =========================================================================
   setBattleLog(msg) {
     this.el.battleLog.textContent = msg;
@@ -470,23 +576,23 @@ export class UIManager {
   refreshBattleHUD() {
     const envNames = {
       plains: '平原會戰',
-      forest: '密林火攻戰',
-      pass: '關隘攻堅戰',
-      city: '城下攻防戰',
-      chibi: '赤壁江面水戰（火/水計加成）',
+      forest: '密林火攻',
+      pass: '關隘攻堅',
+      city: '城下決戰',
+      chibi: '赤壁火水戰',
       palace: '皇城決戰',
     };
     this.el.battleTitle.textContent = this.battle.title;
     this.el.battleEnvBadge.textContent = envNames[this.battle.env] || '野戰';
-    this.el.battleSpReadout.textContent = `謀略 SP: ${this.state.sp}/${this.state.maxSp}`;
+    this.el.battleSpReadout.textContent = `SP: ${this.state.sp}/${this.state.maxSp}`;
     this.el.battleFormReadout.textContent = this.state.getFormation().name;
 
     const targetingEnemy =
       this.battleTargetingMode &&
       (this.battleTargetingMode.type === 'attack' ||
+        this.battleTargetingMode.type === 'musou' ||
         this.battleTargetingMode.targetSide === 'enemy');
 
-    // Render Enemy Cards
     this.el.battleEnemyBar.innerHTML = this.battle.enemyUnits
       .map((e) => {
         const pct = Math.max(0, Math.min(100, (e.troops / e.maxTroops) * 100));
@@ -494,17 +600,16 @@ export class UIManager {
         return `
           <div class="enemy-card ${dead ? 'dead' : ''} ${targetingEnemy && !dead ? 'targetable' : ''}" data-enemy-uid="${e.uid}">
             <div class="enemy-card-head">
-              <span>${e.name}${e.confused > 0 ? ' (亂)' : ''}</span>
+              <span>${e.name}${e.confused > 0 ? '(亂)' : ''}</span>
               ${e.isBoss ? '<span class="boss-tag">大將</span>' : ''}
             </div>
             <div class="hp-bar"><div class="hp-bar-fill enemy" style="width:${pct}%"></div></div>
-            <div class="enemy-troop-txt">兵力 ${e.troops} / ${e.maxTroops}</div>
+            <div class="enemy-troop-txt">兵力 ${e.troops}/${e.maxTroops}</div>
           </div>
         `;
       })
       .join('');
 
-    // Wire enemy card clicks for target selection
     this.el.battleEnemyBar.querySelectorAll('.enemy-card:not(.dead)').forEach((card) => {
       card.addEventListener('click', () => {
         const uid = card.dataset.enemyUid;
@@ -516,48 +621,62 @@ export class UIManager {
           this.el.battleCmdMain.classList.remove('hidden');
           this.battle.submitCommand({ ...mode, targetUid: uid });
         } else if (this.battle.phase === 'selecting' && !this.battle.autoAttack) {
-          // Quick attack click on an enemy card!
           audio.sfx('click');
           this.battle.submitCommand({ type: 'attack', targetUid: uid });
         }
       });
     });
 
-    // Render Player Party List
     const selecting = this.battle.getSelectingUnit();
     this.el.battlePartyList.innerHTML = this.battle.playerUnits
       .map((u) => {
         const pct = Math.max(0, Math.min(100, (u.troops / u.maxTroops) * 100));
+        const mPct = Math.max(0, Math.min(100, u.musou || 0));
         const isTurn = selecting && selecting.uid === u.uid;
         return `
           <div class="bp-row ${isTurn ? 'active-turn' : ''} ${u.troops <= 0 ? 'dead' : ''}">
             <span class="bp-name">${u.name}${u.confused > 0 ? '(亂)' : ''}</span>
-            <div class="hp-bar"><div class="hp-bar-fill ${pct < 30 ? 'low' : ''}" style="width:${pct}%"></div></div>
+            <div>
+              <div class="hp-bar"><div class="hp-bar-fill ${pct < 30 ? 'low' : ''}" style="width:${pct}%"></div></div>
+              <div class="musou-bar"><div class="musou-bar-fill ${mPct >= 100 ? 'full' : ''}" style="width:${mPct}%"></div></div>
+            </div>
             <span class="bp-troops">${u.troops}/${u.maxTroops}</span>
           </div>
         `;
       })
       .join('');
 
-    // Toggle Auto-Attack visual state
     this.el.bcmdAuto.classList.toggle('active', this.battle.autoAttack);
-    this.el.bcmdAuto.textContent = this.battle.autoAttack ? '停止總攻' : '總攻擊';
+    this.el.bcmdAuto.textContent = this.battle.autoAttack ? '停總攻' : '總攻擊';
 
     const canCommand = this.battle.phase === 'selecting' && !this.battle.autoAttack;
     [this.el.bcmdAttack, this.el.bcmdStratagem, this.el.bcmdItem, this.el.bcmdDefend, this.el.bcmdRetreat].forEach(
       (b) => (b.disabled = !canCommand)
     );
 
+    // Musou Button State
+    if (selecting) {
+      const mVal = Math.floor(selecting.musou || 0);
+      const art = getMusouArt(selecting.id);
+      const ready = canCommand && mVal >= 100;
+      this.el.bcmdMusou.disabled = !ready;
+      this.el.bcmdMusou.classList.toggle('ready', ready);
+      this.el.bcmdMusou.textContent = ready ? `★ ${art.name.slice(0, 6)}` : `無雙 (${mVal}%)`;
+    } else {
+      this.el.bcmdMusou.disabled = true;
+      this.el.bcmdMusou.classList.remove('ready');
+    }
+
     if (this.battle.autoAttack) {
-      this.el.battleActorPrompt.textContent = '★ 全軍總攻擊進行中（點擊「停止總攻」恢復手動）';
+      this.el.battleActorPrompt.textContent = '★ 全軍總攻擊進行中（集滿無雙將自動施放奧義！）';
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     } else if (selecting && !this.battleTargetingMode) {
-      this.el.battleActorPrompt.textContent = `輪到【${selecting.name}】下令（可直接點擊上方敵將快速攻擊）`;
+      this.el.battleActorPrompt.textContent = `輪到【${selecting.name}】下令（點敵將快攻／滿無雙可放奧義）`;
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     } else if (!selecting) {
-      this.el.battleActorPrompt.textContent = '交戰回合執行中……';
+      this.el.battleActorPrompt.textContent = '武將交鋒中……';
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     }
@@ -565,7 +684,7 @@ export class UIManager {
 
   _beginBattleTargetPick(cmd) {
     this.battleTargetingMode = { ...cmd, targetSide: 'enemy' };
-    this.el.battleActorPrompt.textContent = '請選擇要攻擊的敵將：';
+    this.el.battleActorPrompt.textContent = cmd.type === 'musou' ? '請選擇無雙奧義目標：' : '請選擇要攻擊的敵將：';
     this.el.battleCmdMain.classList.add('hidden');
     this.el.battleSubmenu.classList.remove('hidden');
 
@@ -591,7 +710,7 @@ export class UIManager {
     const tactInt = tact ? this.state.getEffectiveInt(tact) : 60;
     const skills = getUnlockedStratagems(tactInt, this.state.level);
 
-    this.el.battleActorPrompt.textContent = `選擇軍師策略（目前 SP: ${this.state.sp}/${this.state.maxSp}）：`;
+    this.el.battleActorPrompt.textContent = `選擇軍師策略（SP: ${this.state.sp}/${this.state.maxSp}）：`;
     this.el.battleCmdMain.classList.add('hidden');
     this.el.battleSubmenu.classList.remove('hidden');
 
@@ -732,7 +851,7 @@ export class UIManager {
   }
 
   // =========================================================================
-  // MODALS: TOWN SERVICES, PARTY/BARRACKS, TACTICS, ITEMS, FAST TRAVEL, CHRONICLE
+  // MODALS (Opened directly by 3D Town NPCs or Overworld Dock!)
   // =========================================================================
   _openModal(title, subtitle, tabs = null) {
     this.el.modalTitle.textContent = title;
@@ -750,19 +869,27 @@ export class UIManager {
       this.el.modalTabs.innerHTML = '';
     }
     this.el.modalOverlay.classList.remove('hidden');
+    this._updateTouchControlsVisibility();
   }
 
   closeModal() {
     this.el.modalOverlay.classList.add('hidden');
-    this.refreshOverworldHUD();
+    if (this.scene3d.mode === 'town' && this.scene3d.townBuilder.currentLoc) {
+      this.refreshTownHUD(this.scene3d.townBuilder.currentLoc);
+    } else {
+      this.refreshOverworldHUD();
+    }
+    this._updateTouchControlsVisibility();
   }
 
-  // --- TOWN MODAL ---
-  openTownModal(loc) {
+  /**
+   * Open a specific town building/NPC service modal directly (e.g. 'hall' | 'inn' | 'equip' | 'items' | 'barracks')
+   */
+  openTownServiceModal(loc, initialTab = 'hall') {
     this.state.lastFriendlyCityId = loc.id;
     const tabs = [
-      { id: 'hall', label: '役所情報' },
-      { id: 'inn', label: '宿屋休整' },
+      { id: 'hall', label: '太守府情報' },
+      { id: 'inn', label: '客棧宿屋' },
       { id: 'equip', label: '武防工坊' },
       { id: 'items', label: '軍資藥鋪' },
       { id: 'barracks', label: '編所點將' },
@@ -787,7 +914,7 @@ export class UIManager {
       });
     });
 
-    renderTab('hall');
+    renderTab(initialTab);
   }
 
   _renderTownHall(loc) {
@@ -818,9 +945,9 @@ export class UIManager {
       <div class="card-box">
         <div class="card-head">
           <span>${loc.name}・大漢客棧</span>
-          <span class="tag-badge">軍餉餘額：${this.state.gold} 金</span>
+          <span class="tag-badge">軍餉：${this.state.gold} 金</span>
         </div>
-        <p class="card-meta">花費 <strong>${cost} 金</strong> 讓全軍將士歇息一宿，完全恢復所有武將兵力、復活潰散武將並補滿謀略點 (SP)。</p>
+        <p class="card-meta">花費 <strong>${cost} 金</strong> 歇息一宿，完全恢復所有武將兵力、復活潰散武將並補滿謀略點 (SP)。</p>
         <div class="card-actions">
           <button id="btn-rest-inn" class="btn-imperial btn-jade" ${this.state.gold < cost ? 'disabled' : ''}>
             宿屋休整（${cost} 金）
@@ -833,7 +960,7 @@ export class UIManager {
       this.state.gold -= cost;
       this.state.fullRestoreParty();
       audio.sfx('heal');
-      this.refreshOverworldHUD();
+      this.refreshTownHUD(loc);
       this.showToast('全軍兵力與謀略點已完全恢復！');
       this._renderTownInn(loc);
     });
@@ -850,7 +977,7 @@ export class UIManager {
       <div class="card-box">
         <div class="card-head">
           <span>軍餉：${this.state.gold} 金</span>
-          <label>裝備對象：
+          <label>裝備武將：
             <select id="shop-target-gen" class="select-inline">${generalOptions}</select>
           </label>
         </div>
@@ -898,7 +1025,7 @@ export class UIManager {
         this.state.gold -= w.price;
         g.weaponId = w.id;
         audio.sfx('click');
-        this.refreshOverworldHUD();
+        this.refreshTownHUD(loc);
         this.showToast(`${g.name} 裝備了【${w.name}】！`);
         this._renderTownEquipShop(loc);
       });
@@ -913,7 +1040,7 @@ export class UIManager {
         this.state.gold -= a.price;
         g.armorId = a.id;
         audio.sfx('click');
-        this.refreshOverworldHUD();
+        this.refreshTownHUD(loc);
         this.showToast(`${g.name} 穿上了【${a.name}】！`);
         this._renderTownEquipShop(loc);
       });
@@ -930,7 +1057,7 @@ export class UIManager {
             (it) => `
           <div class="card-box">
             <div class="card-head">
-              <span>${it.name} <small>(現有 ×${this.state.inventory[it.id] || 0})</small></span>
+              <span>${it.name} <small>(×${this.state.inventory[it.id] || 0})</small></span>
               <span class="tag-badge">${it.price} 金</span>
             </div>
             <div class="card-meta">${it.desc}</div>
@@ -947,16 +1074,15 @@ export class UIManager {
         this.state.gold -= it.price;
         this.state.inventory[it.id] = (this.state.inventory[it.id] || 0) + 1;
         audio.sfx('click');
-        this.refreshOverworldHUD();
+        this.refreshTownHUD(loc);
         this.showToast(`購入【${it.name}】！`);
         this._renderTownItemShop(loc);
       });
     });
   }
 
-  // --- PARTY & BARRACKS MODAL ---
   openPartyModal() {
-    this._openModal('隊伍與編所點將', '最多 5 名武將出陣；任命高智力武將為軍師可解鎖頂級策略與八卦陣！');
+    this._openModal('隊伍與編所點將', '最多 5 名武將出陣；每位名將皆擁有專屬三國無雙奧義！');
     this._renderPartyBody();
   }
 
@@ -968,6 +1094,7 @@ export class UIManager {
     const renderCard = (g, isActive) => {
       const w = WEAPONS[g.weaponId];
       const a = ARMORS[g.armorId];
+      const art = getMusouArt(g.id);
       const isTact = g.id === tactId;
       return `
         <div class="card-box ${isActive ? 'highlight' : ''}">
@@ -976,26 +1103,14 @@ export class UIManager {
             ${isTact ? '<span class="tag-badge green">現任軍師</span>' : isActive ? '<span class="tag-badge">出陣中</span>' : ''}
           </div>
           <div class="card-meta">
-            兵力：<strong>${g.troops}/${g.maxTroops}</strong> ｜ 武力:${g.str} 智力:${this.state.getEffectiveInt(g)} 速度:${g.spd}<br/>
-            攻擊:${this.state.getEffectiveAtk(g)} 防禦:${this.state.getEffectiveDef(g)}<br/>
-            武：${w ? w.name : '無'} ｜ 甲：${a ? a.name : '無'}
+            兵力：<strong>${g.troops}/${g.maxTroops}</strong> ｜ 武:${g.str} 智:${this.state.getEffectiveInt(g)} 速:${g.spd}<br/>
+            武：${w ? w.name : '無'} ｜ 甲：${a ? a.name : '無'}<br/>
+            無雙奧義：<strong style="color:#facc15">${art.name}</strong>
           </div>
           <div class="card-actions">
-            ${
-              !isTact
-                ? `<button class="btn-imperial btn-secondary btn-sm" data-set-tact="${g.id}">任命軍師</button>`
-                : ''
-            }
-            ${
-              isActive && active.length > 1
-                ? `<button class="btn-imperial btn-secondary btn-sm" data-bench="${g.id}">調入預備</button>`
-                : ''
-            }
-            ${
-              !isActive && active.length < 5
-                ? `<button class="btn-imperial btn-primary btn-sm" data-deploy="${g.id}">編入出陣</button>`
-                : ''
-            }
+            ${!isTact ? `<button class="btn-imperial btn-secondary btn-sm" data-set-tact="${g.id}">任命軍師</button>` : ''}
+            ${isActive && active.length > 1 ? `<button class="btn-imperial btn-secondary btn-sm" data-bench="${g.id}">調入預備</button>` : ''}
+            ${!isActive && active.length < 5 ? `<button class="btn-imperial btn-primary btn-sm" data-deploy="${g.id}">編入出陣</button>` : ''}
           </div>
         </div>
       `;
@@ -1006,7 +1121,7 @@ export class UIManager {
       <div class="grid-2">${active.map((g) => renderCard(g, true)).join('')}</div>
       <div class="card-head"><span>編所預備武將（${reserve.length} 名）</span></div>
       <div class="grid-2">
-        ${reserve.length > 0 ? reserve.map((g) => renderCard(g, false)).join('') : '<div class="card-meta">隨劇情推進可收服趙雲、徐庶、諸葛亮、孫尚香、黃忠、魏延、龐統、馬超、姜維等名將！</div>'}
+        ${reserve.length > 0 ? reserve.map((g) => renderCard(g, false)).join('') : '<div class="card-meta">隨章節推進可招募趙雲、徐庶、諸葛亮、孫尚香、黃忠、魏延、龐統、馬超、姜維等三國名將！</div>'}
       </div>
     `;
 
@@ -1037,7 +1152,6 @@ export class UIManager {
     });
   }
 
-  // --- TACTICS & FORMATIONS MODAL ---
   openTacticsModal() {
     const tact = this.state.getTactician();
     const tactInt = tact ? this.state.getEffectiveInt(tact) : 60;
@@ -1050,7 +1164,7 @@ export class UIManager {
     );
 
     this.el.modalBody.innerHTML = `
-      <div class="card-head"><span>佈陣切換（吞食天地陣型系統）</span></div>
+      <div class="card-head"><span>佈陣切換</span></div>
       <div class="grid-2">
         ${Object.values(FORMATIONS)
           .map((f) => {
@@ -1071,7 +1185,7 @@ export class UIManager {
           })
           .join('')}
       </div>
-      <div class="card-head"><span>已領悟策略一覽（${unlockedSkills.length} 項）</span></div>
+      <div class="card-head"><span>已領悟策略（${unlockedSkills.length} 項）</span></div>
       <div class="grid-2">
         ${unlockedSkills
           .map(
@@ -1096,7 +1210,6 @@ export class UIManager {
     });
   }
 
-  // --- INVENTORY ITEMS MODAL ---
   openItemsModal() {
     this._openModal('行囊與軍資道具', '於大地圖中使用丹藥恢復兵力，或使用野營帳全軍紮營。');
     const party = this.state.getActiveParty();
@@ -1120,7 +1233,7 @@ export class UIManager {
               </div>`
                 )
                 .join('')
-            : '<div class="card-meta">目前行囊空空如也，可至我軍城池藥鋪補給。</div>'
+            : '<div class="card-meta">目前行囊空空如也，可進入 3D 城鎮藥鋪補給。</div>'
         }
       </div>
     `;
@@ -1137,9 +1250,8 @@ export class UIManager {
     });
   }
 
-  // --- FAST TRAVEL MODAL (神行傳送) ---
   openFastTravelModal() {
-    this._openModal('神行縮地・城池傳送', '可瞬間傳送至任何已收復的我軍城池，免去長途跋涉！');
+    this._openModal('神行縮地・城池傳送', '瞬間傳送至任何已收復的我軍城池！');
     const cities = this.state.getLiberatedCities();
     this.el.modalBody.innerHTML = `
       <div class="grid-2">
@@ -1166,9 +1278,8 @@ export class UIManager {
     });
   }
 
-  // --- CAMPAIGN CHRONICLE (征戰紀略) ---
   openChronicleModal() {
-    this._openModal('三國征戰紀略（黃巾之亂 → 天下歸一）', '檢視八大歷史章節進度與系統操作');
+    this._openModal('三國征戰紀略（黃巾之亂 → 天下歸一）', '檢視八大歷史章節進度與即時存檔');
     this.el.modalBody.innerHTML = `
       <div class="grid-2">
         ${CHAPTERS.map((ch) => {
@@ -1196,10 +1307,11 @@ export class UIManager {
     });
   }
 
-  // --- UNIFICATION GRAND ENDING ---
   showUnificationEnding() {
     this.el.overworldHud.classList.add('hidden');
+    this.el.townHud.classList.add('hidden');
     this.el.battleHud.classList.add('hidden');
+    this.el.touchControls.classList.add('hidden');
     this.closeModal();
     audio.playBGM('victory');
 

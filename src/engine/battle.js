@@ -1,14 +1,15 @@
 import { ENEMY_TEMPLATES } from '../data/generals.js';
 import { STRATAGEMS } from '../data/skills.js';
 import { CONSUMABLES } from '../data/items.js';
+import { getMusouArt } from './characterModels.js';
 import { audio } from './audio.js';
 
 /**
- * 吞食天地 (Destiny of an Emperor) Turn-Based Tactical Battle Engine
- * - Troop-scaled physical attacks (兵力越多攻擊越猛!)
- * - Formations (陣型加成 / 白馬陣連擊)
- * - Stratagems (火計/水計/落雷/疑心/暗殺/完復/免擊)
- * - Terrain element bonus (赤壁火攻 +35%!)
+ * 吞食天地 × 三國無雙 Turn-Based Tactical Battle Engine
+ * - Troop-scaled physical attacks (兵力越高攻擊越強)
+ * - Dynasty Warriors Musou Rage Gauge (0–100%) & Signature 無雙奧義
+ * - Formations (散開/鶴翼/魚鱗/白馬連擊/八卦陣)
+ * - Stratagems + Terrain Synergy
  * - Auto-Battle (總攻擊) mode
  */
 
@@ -20,19 +21,18 @@ export class BattleEngine {
   constructor(gameState, scene3d, callbacks) {
     this.state = gameState;
     this.scene3d = scene3d;
-    this.cb = callbacks; // { onLog, onPopup, onUpdateUI, onBattleEnd }
+    this.cb = callbacks;
     this.active = false;
     this.isBossBattle = false;
     this.env = 'plains';
     this.title = '';
     this.playerUnits = [];
     this.enemyUnits = [];
-    this.turnOrder = [];
     this.pendingCommands = [];
     this.currentSelectingIdx = 0;
     this.autoAttack = false;
     this.partyShieldTurns = 0;
-    this.phase = 'idle'; // 'selecting' | 'executing' | 'ended'
+    this.phase = 'idle';
   }
 
   start({ enemies, env = 'plains', title = '遭遇戰', isBoss = false }) {
@@ -44,7 +44,6 @@ export class BattleEngine {
     this.partyShieldTurns = 0;
     this.phase = 'selecting';
 
-    // Build Player Battle Units from active party
     this.playerUnits = this.state.getActiveParty().map((g, idx) => ({
       uid: `p_${idx}_${g.id}`,
       side: 'player',
@@ -58,13 +57,13 @@ export class BattleEngine {
       def: this.state.getEffectiveDef(g),
       troops: g.troops,
       maxTroops: g.maxTroops,
+      musou: 45, // Starts with fighting spirit charged partway for fun Musou bursts!
       appearance: g.appearance,
       weaponType: g.weaponType,
       confused: 0,
       defending: false,
     }));
 
-    // Build Enemy Battle Units from templates
     this.enemyUnits = enemies.map((enemyId, idx) => {
       const tmpl = ENEMY_TEMPLATES[enemyId] || ENEMY_TEMPLATES.yt_soldier;
       return {
@@ -90,14 +89,13 @@ export class BattleEngine {
       };
     });
 
-    // Launch 3D Battle Arena
     this.scene3d.setupBattleArena(env, this.playerUnits, this.enemyUnits);
     this.playerUnits.forEach((u) => {
       if (u.troops <= 0) this.scene3d.markUnitDefeated(u.uid, true);
     });
 
     audio.playBGM(isBoss ? 'boss' : 'battle');
-    this.cb.onLog(`【${title}】開戰！請下達我軍指令！`);
+    this.cb.onLog(`【${title}】開戰！集滿無雙值可釋放三國無雙奧義！`);
     this._startCommandPhase();
   }
 
@@ -134,10 +132,6 @@ export class BattleEngine {
     return this.playerUnits[this.currentSelectingIdx] || null;
   }
 
-  /**
-   * Submit command for the currently selected player general
-   * cmd: { type: 'attack' | 'stratagem' | 'item' | 'defend' | 'retreat', targetUid?, skillId?, itemId? }
-   */
   submitCommand(cmd) {
     if (this.phase !== 'selecting') return;
     const actor = this.playerUnits[this.currentSelectingIdx];
@@ -172,7 +166,11 @@ export class BattleEngine {
     this.pendingCommands = [];
     for (const u of this.playerUnits) {
       if (u.troops > 0) {
-        this.pendingCommands.push({ actor: u, type: 'attack', autoTarget: true });
+        if (u.musou >= 100) {
+          this.pendingCommands.push({ actor: u, type: 'musou', autoTarget: true });
+        } else {
+          this.pendingCommands.push({ actor: u, type: 'attack', autoTarget: true });
+        }
       }
     }
     this._executeRound();
@@ -180,12 +178,12 @@ export class BattleEngine {
 
   async _attemptRetreat() {
     if (this.isBossBattle) {
-      this.cb.onLog('此乃關鍵戰役，全軍將士豈可臨陣退縮！（可改採策略與補血反攻）');
+      this.cb.onLog('此乃關鍵戰役，全軍將士豈可臨陣退縮！（善用無雙奧義與策略反攻）');
       return;
     }
     this.phase = 'executing';
     this.cb.onLog('鳴金收兵！我軍順利撤離戰場！');
-    await wait(550);
+    await wait(520);
     this._syncTroopsBack();
     this.active = false;
     this.scene3d.returnToOverworld();
@@ -199,20 +197,20 @@ export class BattleEngine {
 
     const form = this.state.getFormation();
 
-    // Reset defending flag
     this.playerUnits.forEach((u) => (u.defending = false));
     this.enemyUnits.forEach((u) => (u.defending = false));
 
-    // Build enemy AI actions
     const enemyActions = this.enemyUnits
       .filter((e) => e.troops > 0)
       .map((e) => this._decideEnemyAction(e));
 
-    // Combine all actions and sort by Speed (with formation speed modifier)
     const allActions = [...this.pendingCommands, ...enemyActions];
     allActions.sort((a, b) => {
-      const spdA = a.actor.spd * (a.actor.side === 'player' ? form.spdMod : 1) + Math.random() * 12;
-      const spdB = b.actor.spd * (b.actor.side === 'player' ? form.spdMod : 1) + Math.random() * 12;
+      // Musou arts get priority speed surge!
+      const boostA = a.type === 'musou' ? 35 : 0;
+      const boostB = b.type === 'musou' ? 35 : 0;
+      const spdA = a.actor.spd * (a.actor.side === 'player' ? form.spdMod : 1) + boostA + Math.random() * 12;
+      const spdB = b.actor.spd * (b.actor.side === 'player' ? form.spdMod : 1) + boostB + Math.random() * 12;
       return spdB - spdA;
     });
 
@@ -220,29 +218,28 @@ export class BattleEngine {
       if (!this.active) return;
       const actor = action.actor;
       if (actor.troops <= 0) continue;
-
-      // Check victory/defeat mid-round
       if (this._checkEnded()) return;
 
       this.scene3d.highlightBattleUnit(actor.uid);
 
-      // Handle confusion status (疑心計)
       if (actor.confused > 0) {
         actor.confused--;
         this.cb.onLog(`${actor.name} 陷入疑心混亂，無法行動！`);
         this.cb.onPopup(actor.uid, '混亂！', 'status');
-        await wait(520);
+        await wait(500);
         continue;
       }
 
       if (action.type === 'defend') {
         actor.defending = true;
-        this.cb.onLog(`${actor.name} 舉盾固守陣線！`);
-        this.cb.onPopup(actor.uid, '防禦', 'buff');
+        if (actor.side === 'player') actor.musou = Math.min(100, actor.musou + 24);
+        this.cb.onLog(`${actor.name} 舉盾蓄氣固守陣線！（無雙值提升）`);
+        this.cb.onPopup(actor.uid, '防禦蓄氣', 'buff');
         await wait(380);
+      } else if (action.type === 'musou') {
+        await this._execMusouArt(actor, action);
       } else if (action.type === 'attack') {
         await this._execPhysicalAttack(actor, action);
-        // White Horse / Eight Trigrams double-strike chance!
         if (
           actor.side === 'player' &&
           form.doubleStrike > 0 &&
@@ -263,7 +260,6 @@ export class BattleEngine {
       if (this._checkEnded()) return;
     }
 
-    // Decrement party shield turns
     if (this.partyShieldTurns > 0) {
       this.partyShieldTurns--;
       if (this.partyShieldTurns === 0) {
@@ -276,11 +272,63 @@ export class BattleEngine {
     }
   }
 
+  async _execMusouArt(actor, action) {
+    if (actor.musou < 100) {
+      await this._execPhysicalAttack(actor, { ...action, autoTarget: true });
+      return;
+    }
+    actor.musou = 0;
+    const art = getMusouArt(actor.id);
+    const livingEnemies = this.enemyUnits.filter((e) => e.troops > 0);
+    if (livingEnemies.length === 0) return;
+
+    const form = this.state.getFormation();
+    this.cb.onLog(`★【無雙亂舞】${actor.name} 爆發鬥氣，施展「${art.name}」！`);
+    this.cb.onPopup(actor.uid, `無雙・${art.name}`, 'crit');
+    audio.sfx('crit');
+    this.scene3d.playMusouAnim(actor.uid, art.vfx);
+    await wait(520);
+
+    const targets =
+      art.target === 'all_enemies'
+        ? livingEnemies
+        : [livingEnemies.find((e) => e.uid === action.targetUid) || livingEnemies[0]];
+
+    for (const t of targets) {
+      const basePower = Math.max(actor.atk, actor.int * 1.45);
+      const troopFactor = Math.sqrt(Math.max(120, actor.troops)) * 0.45;
+      const dmg = Math.max(
+        90,
+        Math.floor(((basePower * form.atkMod * 1.35 + troopFactor * 3.0) * art.power - t.def * 0.25) * (0.94 + Math.random() * 0.14))
+      );
+      t.troops = Math.max(0, t.troops - dmg);
+      if (t.troops <= 0) this.scene3d.markUnitDefeated(t.uid, true);
+      if (art.confuseChance && t.troops > 0 && Math.random() < art.confuseChance) {
+        t.confused = 2;
+      }
+      this.scene3d.playHitAnim(t.uid, art.vfx);
+      this.cb.onPopup(t.uid, `無雙 -${dmg}`, 'crit');
+    }
+
+    if (art.teamHealPct) {
+      for (const ally of this.playerUnits.filter((u) => u.troops > 0)) {
+        const heal = Math.floor(ally.maxTroops * art.teamHealPct);
+        ally.troops = Math.min(ally.maxTroops, ally.troops + heal);
+        this.cb.onPopup(ally.uid, `+${heal}`, 'heal');
+      }
+    }
+    if (art.spGain) {
+      this.state.sp = Math.min(this.state.maxSp, this.state.sp + art.spGain);
+    }
+
+    audio.sfx('magic');
+    await wait(550);
+  }
+
   _decideEnemyAction(enemy) {
     const livingPlayers = this.playerUnits.filter((p) => p.troops > 0);
     if (livingPlayers.length === 0) return { actor: enemy, type: 'defend' };
 
-    // Use a stratagem 32% of the time if enemy has skills
     if (enemy.skills && enemy.skills.length > 0 && Math.random() < 0.34) {
       const skillId = enemy.skills[Math.floor(Math.random() * enemy.skills.length)];
       const sk = STRATAGEMS[skillId];
@@ -299,7 +347,6 @@ export class BattleEngine {
       }
     }
 
-    // Otherwise physical attack (favoring lowest HP slightly)
     const target =
       Math.random() < 0.35
         ? livingPlayers.sort((a, b) => a.troops - b.troops)[0]
@@ -313,24 +360,18 @@ export class BattleEngine {
     if (livingOpps.length === 0) return;
 
     let target = livingOpps.find((o) => o.uid === action.targetUid);
-    if (!target || action.autoTarget) {
-      target = livingOpps[0];
-    }
+    if (!target || action.autoTarget) target = livingOpps[0];
 
     const form = this.state.getFormation();
     const atkMod = actor.side === 'player' ? form.atkMod : 1;
     const defMod = target.side === 'player' ? form.defMod : 1;
 
-    // Classic 吞食天地 Troop-Scaled Formula:
-    // Higher current troop count boosts attack power!
     const troopFactor = Math.sqrt(Math.max(100, actor.troops)) * 0.42;
     const raw = (actor.atk * atkMod * 1.42 + troopFactor * 3.1) - target.def * defMod * 0.52;
     let dmg = Math.max(18, Math.floor(raw * (0.9 + Math.random() * 0.22)));
 
-    // Crit chance based on speed & strength
-    const isCrit = Math.random() < (actor.side === 'player' ? 0.14 : 0.08);
+    const isCrit = Math.random() < (actor.side === 'player' ? 0.16 : 0.08);
     if (isCrit) dmg = Math.floor(dmg * 1.55);
-
     if (target.defending) dmg = Math.floor(dmg * 0.5);
     if (target.side === 'player' && this.partyShieldTurns > 0) dmg = Math.floor(dmg * 0.65);
 
@@ -338,8 +379,17 @@ export class BattleEngine {
     await wait(240);
 
     audio.sfx(isCrit ? 'crit' : 'hit');
-    this.scene3d.playHitAnim(target.uid, 'slash');
+    this.scene3d.playHitAnim(target.uid, isCrit ? 'slash_gold' : 'slash');
     target.troops = Math.max(0, target.troops - dmg);
+
+    // Charge Dynasty Warriors Musou gauge on attacking & taking damage!
+    if (actor.side === 'player') {
+      actor.musou = Math.min(100, actor.musou + (isCrit ? 34 : 26));
+    }
+    if (target.side === 'player' && target.troops > 0) {
+      target.musou = Math.min(100, target.musou + 22);
+    }
+
     if (target.troops <= 0) {
       this.scene3d.markUnitDefeated(target.uid, true);
     }
@@ -347,7 +397,7 @@ export class BattleEngine {
     const critLabel = isCrit ? '會心一擊！' : '';
     this.cb.onLog(`${actor.name} 攻擊 ${target.name}！${critLabel}造成 ${dmg} 兵力損傷！`);
     this.cb.onPopup(target.uid, isCrit ? `會心 -${dmg}` : `-${dmg}`, isCrit ? 'crit' : 'dmg');
-    await wait(380);
+    await wait(360);
   }
 
   async _execStratagem(actor, action) {
@@ -361,6 +411,7 @@ export class BattleEngine {
         return;
       }
       this.state.sp -= skill.spCost;
+      actor.musou = Math.min(100, actor.musou + 20);
     }
 
     const form = this.state.getFormation();
@@ -368,14 +419,13 @@ export class BattleEngine {
     const allies = actor.side === 'player' ? this.playerUnits : this.enemyUnits;
     const enemies = actor.side === 'player' ? this.enemyUnits : this.playerUnits;
 
-    // Terrain elemental synergy (e.g. Red Cliffs / Forest bonus for Fire!)
     let envMod = 1.0;
     if (skill.element === 'fire' && (this.env === 'chibi' || this.env === 'forest')) envMod = 1.35;
     if (skill.element === 'water' && this.env === 'chibi') envMod = 1.3;
 
     this.cb.onLog(`${actor.name} 施展策略【${skill.name}】！`);
     audio.sfx(skill.type === 'heal' || skill.type === 'buff' ? 'heal' : 'magic');
-    await wait(260);
+    await wait(250);
 
     if (skill.type === 'heal') {
       const targets =
@@ -391,9 +441,7 @@ export class BattleEngine {
       }
       this.cb.onLog(`我軍士氣大振，兵力獲得恢復！`);
     } else if (skill.type === 'buff') {
-      if (actor.side === 'player') {
-        this.partyShieldTurns = 3;
-      }
+      if (actor.side === 'player') this.partyShieldTurns = 3;
       for (const t of allies.filter((u) => u.troops > 0)) {
         this.scene3d.playHitAnim(t.uid, 'buff');
         this.cb.onPopup(t.uid, '免擊護盾', 'buff');
@@ -435,7 +483,6 @@ export class BattleEngine {
         }
       }
     } else {
-      // Elemental Damage Stratagem
       const targets =
         skill.target === 'all_enemies'
           ? enemies.filter((e) => e.troops > 0)
@@ -451,6 +498,7 @@ export class BattleEngine {
         if (t.side === 'player' && this.partyShieldTurns > 0) dmg = Math.floor(dmg * 0.65);
 
         t.troops = Math.max(0, t.troops - dmg);
+        if (t.side === 'player' && t.troops > 0) t.musou = Math.min(100, t.musou + 18);
         if (t.troops <= 0) this.scene3d.markUnitDefeated(t.uid, true);
         this.scene3d.playHitAnim(t.uid, skill.element);
         this.cb.onPopup(t.uid, `-${dmg}`, 'magic');
@@ -459,21 +507,18 @@ export class BattleEngine {
       this.cb.onLog(`【${skill.name}】席捲敵陣！${bonusNote}`);
     }
 
-    await wait(480);
+    await wait(460);
   }
 
   async _execItem(actor, action) {
     const item = CONSUMABLES[action.itemId];
     if (!item) return;
-    const targetUnit =
-      this.playerUnits.find((u) => u.uid === action.targetUid) || actor;
+    const targetUnit = this.playerUnits.find((u) => u.uid === action.targetUid) || actor;
 
-    // Sync before applying item so GameState has latest troops
     this._syncTroopsBack();
     const res = this.state.useConsumable(action.itemId, targetUnit.id);
     if (res.ok) {
       audio.sfx('heal');
-      // Refresh troop values from roster
       for (const u of this.playerUnits) {
         u.troops = u.ref.troops;
         this.scene3d.markUnitDefeated(u.uid, u.troops <= 0);
@@ -484,7 +529,7 @@ export class BattleEngine {
     } else {
       this.cb.onLog(res.msg);
     }
-    await wait(450);
+    await wait(420);
   }
 
   _syncTroopsBack() {
@@ -524,7 +569,7 @@ export class BattleEngine {
           (res.leveledUp ? ` ★ 全軍晉升至 Lv.${res.newLevel}！兵力上限大幅提升！` : '')
       );
       this.cb.onUpdateUI();
-      await wait(1400);
+      await wait(1350);
 
       this.active = false;
       this.scene3d.returnToOverworld();
@@ -538,9 +583,8 @@ export class BattleEngine {
     } else {
       this.cb.onLog('我軍兵力耗盡，暫且撤回後方城池重整旗鼓……');
       this.cb.onUpdateUI();
-      await wait(1400);
+      await wait(1350);
 
-      // Classic 吞食天地 defeat handling: return to last friendly city, keep EXP/items, lose 25% gold
       this.state.gold = Math.floor(this.state.gold * 0.75);
       this.state.fullRestoreParty();
       this.active = false;
