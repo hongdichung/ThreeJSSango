@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><style>html,body{margin:0;overflow:hidden;background:#000}</style></head>
+<body><canvas id="c"></canvas>
+<pre id="log" style="position:fixed;left:4px;top:4px;color:#0f0;font:12px monospace;z-index:9;margin:0;white-space:pre-wrap;max-width:60vw"></pre>
+<script type="module">
+const logEl = document.getElementById('log');
+const log = (m) => { logEl.textContent += m + '\n'; console.log('[TEST] ' + m); };
+window.addEventListener('error', (e) => log('ERROR: ' + e.message));
+const origErr = console.error;
+console.error = (...a) => { log('CONSOLE.ERROR: ' + a.join(' ').slice(0, 400)); origErr(...a); };
+const origWarn = console.warn;
+console.warn = (...a) => { log('WARN: ' + a.join(' ').slice(0, 300)); origWarn(...a); };
+const mode = new URLSearchParams(location.search).get('mode') || 'battle';
+try {
+  const { Scene3DEngine } = await import('/src/engine/scene3d.js');
+  const { PLAYABLE_GENERALS, ENEMY_TEMPLATES } = await import('/src/data/generals.js');
+  const t0 = performance.now();
+  const eng = new Scene3DEngine(document.getElementById('c'));
+  log('init ms: ' + Math.round(performance.now() - t0));
+  if (mode === 'battle') {
+    const P = ['guanyu', 'zhangfei', 'zhaoyun', 'zhugeliang', 'liubei'].map((id, i) => ({ uid: 'p' + i, ...PLAYABLE_GENERALS[id] }));
+    const E = ['lvbu', 'yt_soldier', 'huaxiong'].map((id, i) => ({ uid: 'e' + i, ...ENEMY_TEMPLATES[id] }));
+    eng.setupBattleArena('plains', P, E);
+    setTimeout(() => eng.playMusouAnim('p0', 'musou_jade'), 300);
+    setTimeout(() => eng.playAttackAnim('e0', 'p2'), 500);
+  }
+  let frames = 0; const ft = performance.now();
+  const loop = () => { eng.render(); frames++; if (frames === 60) log('avg frame ms: ' + ((performance.now() - ft) / 60).toFixed(1)); requestAnimationFrame(loop); };
+  loop();
+  const gl = eng.renderer.getContext();
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  log('GPU: ' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '?'));
+  log('samples rt: ' + eng.composer.renderTarget1.samples + ' ssao: ' + eng.ssaoPass.enabled);
+  setTimeout(() => log('draw calls: ' + eng.renderer.info.render.calls + ' tris: ' + eng.renderer.info.render.triangles + ' programs: ' + eng.renderer.info.programs.length), 1500);
+} catch (e) { log('FATAL: ' + e.stack); }
+</script></body></html>

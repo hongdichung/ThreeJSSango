@@ -10,8 +10,11 @@ import {
   MAP_BOUNDS,
   getTerrainAt,
 } from '../data/worldData.js';
-import { createHeroicGeneralMesh, animateHeroCloth } from './characterModels.js';
+import { createHeroicGeneralMesh, animateHeroCloth, isCavalryGeneral } from './characterModels.js';
 import { Town3DBuilder } from './townScene.js';
+import { HeroSSAOPass, applyInstancedAnimation } from './postfx.js';
+import { retireObject3D, flushRetired } from './meshUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getFlagstoneTextures,
   getBrickWallTextures,
@@ -22,7 +25,56 @@ import {
   createAtmosphericSkyDome,
   createAnimatedWaterMaterial,
   createCurvedChineseRoof,
+  createSlashRibbonMaterial,
 } from './aaaMaterials.js';
+
+/** 替幾何體填入單一灰階頂點色（與 instanceColor 相乘，用來壓暗腿部與戰裙） */
+function tintGeometry(geo, shade) {
+  const colors = new Float32Array(geo.attributes.position.count * 3).fill(shade);
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/** 合併多個零件並釋放原始幾何體 */
+function mergeParts(parts) {
+  const merged = mergeGeometries(parts);
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
+/** 百人軍陣小兵的身軀：靴、雙腿、戰裙、胸甲合為一個幾何體（腳底在 y=0，正面朝 +z） */
+function createSoldierBodyGeometry() {
+  const parts = [];
+  for (const x of [-0.085, 0.085]) {
+    const leg = new THREE.CylinderGeometry(0.068, 0.052, 0.46, 7);
+    leg.translate(x, 0.25, 0);
+    const boot = new THREE.BoxGeometry(0.11, 0.08, 0.18);
+    boot.translate(x, 0.04, 0.035);
+    parts.push(tintGeometry(leg, 0.3), tintGeometry(boot, 0.12));
+  }
+  const skirt = new THREE.CylinderGeometry(0.15, 0.225, 0.3, 10);
+  skirt.translate(0, 0.5, 0);
+  const torso = new THREE.CapsuleGeometry(0.16, 0.3, 3, 10);
+  torso.translate(0, 0.8, 0);
+  parts.push(tintGeometry(skirt, 0.55), tintGeometry(torso, 1));
+  return mergeParts(parts);
+}
+
+/** 頭盔：盔頂加上只包住後半側的頓項，讓小兵看得出面向 */
+function createSoldierHelmGeometry() {
+  const top = new THREE.ConeGeometry(0.15, 0.22, 10);
+  top.translate(0, 1.34, 0);
+  const guard = new THREE.CylinderGeometry(0.132, 0.165, 0.15, 10, 1, true, Math.PI * 0.62, Math.PI * 0.76);
+  guard.translate(0, 1.165, 0);
+  return mergeParts([top, guard]);
+}
+
+/** 貼地透明片不寫入深度，避免被 SSAO 描出黑邊（涵蓋角色模型自帶的光環） */
+function disableGroundRingDepth(root) {
+  root.traverse((o) => {
+    if (o.geometry?.type === 'RingGeometry' && o.material?.transparent) o.material.depthWrite = false;
+  });
+}
 
 function createCityLabelSprite(text, factionColorHex) {
   const canvas = document.createElement('canvas');
@@ -65,7 +117,7 @@ export class Scene3DEngine {
   constructor(canvas) {
     this.canvas = canvas;
     this.mode = 'overworld'; // 'overworld' | 'town' | 'battle'
-    this.clock = new THREE.Clock();
+    this.timer = new THREE.Timer();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -73,10 +125,12 @@ export class Scene3DEngine {
       powerPreference: 'high-performance',
     });
     const isMobile = window.innerWidth <= 820;
+    this.isDesktopGPU = !isMobile;
+    this.shadowRes = isMobile ? 1024 : 4096;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.65 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
 
@@ -102,12 +156,28 @@ export class Scene3DEngine {
 
     this.battleScene = new THREE.Scene();
     this.battleScene.environment = this.envTexture;
-    this.battleScene.environmentIntensity = 0.82;
+    this.battleScene.environmentIntensity = 0.6; // 環境光過強會洗掉太陽投影
     this.battleCamera = new THREE.PerspectiveCamera(42, aspect, 0.5, 240);
 
-    // === AAA POST-PROCESSING COMPOSER (UnrealBloom + ACES OutputPass) ===
-    this.composer = new EffectComposer(this.renderer);
+    // === DESKTOP GPU POST-PROCESSING: 4x MSAA HDR TARGET + SSAO + UnrealBloom + ACES OutputPass ===
+    const pr = this.renderer.getPixelRatio();
+    const rtW = Math.floor(window.innerWidth * pr);
+    const rtH = Math.floor(window.innerHeight * pr);
+    const composerTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: THREE.HalfFloatType,
+      samples: this.isDesktopGPU ? 4 : 0,
+    });
+    composerTarget.depthTexture = new THREE.DepthTexture(rtW, rtH);
+    composerTarget.texture.name = 'EffectComposer.rt1';
+    this.composer = new EffectComposer(this.renderer, composerTarget);
     this.renderPass = new RenderPass(this.overworldScene, this.overworldCamera);
+    this.ssaoPass = new HeroSSAOPass(this.overworldCamera, {
+      radius: 0.55,
+      intensity: 1.2,
+      samples: this.isDesktopGPU ? 16 : 8,
+      maxDistance: 60,
+    });
+    this.ssaoPass.enabled = this.isDesktopGPU;
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
       0.26, // refined cinematic bloom
@@ -116,8 +186,13 @@ export class Scene3DEngine {
     );
     this.outputPass = new OutputPass();
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.ssaoPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
+
+    // Shared GPU animation clock for instanced armies & wind-swept forests
+    this.instancedTime = { value: 0 };
+    this.ribbons = [];
 
     // Caches
     this.cityObjects = new Map();
@@ -183,8 +258,9 @@ export class Scene3DEngine {
     const sun = new THREE.DirectionalLight(0xffeed0, 1.65);
     sun.position.set(24, 38, 18);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
+    sun.shadow.mapSize.width = this.shadowRes;
+    sun.shadow.mapSize.height = this.shadowRes;
+    sun.shadow.normalBias = 0.02;
     sun.shadow.camera.near = 5;
     sun.shadow.camera.far = 120;
     const d = 40;
@@ -251,8 +327,8 @@ export class Scene3DEngine {
       geo,
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        bumpMap: terrainBump,
-        bumpScale: 0.09,
+        normalMap: terrainBump.userData.normalMap,
+        normalScale: new THREE.Vector2(0.9, 0.9),
         roughness: 0.9,
         metalness: 0.02,
       })
@@ -275,7 +351,9 @@ export class Scene3DEngine {
       roughness: 1,
       transparent: true,
       opacity: 0.48,
+      depthWrite: false,
     });
+    this.cloudMat = cloudMat;
     for (let i = 0; i < 14; i++) {
       const cg = new THREE.Group();
       for (let j = 0; j < 3; j++) {
@@ -284,7 +362,7 @@ export class Scene3DEngine {
         puff.position.set((j - 1) * 1.8, (j % 2) * 0.25, (j % 2 - 0.5) * 0.6);
         cg.add(puff);
       }
-      cg.position.set((Math.random() - 0.5) * 62, 10.5 + Math.random() * 2.5, (Math.random() - 0.5) * 48);
+      cg.position.set((Math.random() - 0.5) * 62, 9.5 + Math.random() * 2, (Math.random() - 0.5) * 48);
       scene.add(cg);
       this.clouds.push({ group: cg, speed: 0.28 + Math.random() * 0.3 });
     }
@@ -307,7 +385,7 @@ export class Scene3DEngine {
     beam.position.y = 4.1;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.15, 1.5, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.2;
@@ -317,7 +395,7 @@ export class Scene3DEngine {
 
     this.clickRing = new THREE.Mesh(
       new THREE.RingGeometry(0.28, 0.48, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfff08a, transparent: true, opacity: 0, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xfff08a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
     );
     this.clickRing.rotation.x = -Math.PI / 2;
     this.clickRing.position.y = 0.18;
@@ -344,46 +422,60 @@ export class Scene3DEngine {
 
     const dummy = new THREE.Object3D();
     if (treePositions.length > 0) {
+      // Wind-swept tiered pine forests (GPU vertex-shader sway, zero CPU per tree)
       const trunks = new THREE.InstancedMesh(
-        new THREE.CylinderGeometry(0.08, 0.12, 0.48, 6),
-        new THREE.MeshStandardMaterial({ color: 0x52341c, roughness: 0.9 }),
+        new THREE.CylinderGeometry(0.07, 0.12, 0.6, 7),
+        new THREE.MeshStandardMaterial({ color: 0x4a2f19, roughness: 0.9 }),
         treePositions.length
       );
-      const canopyLow = new THREE.InstancedMesh(
-        new THREE.ConeGeometry(0.48, 0.88, 7),
-        new THREE.MeshStandardMaterial({ color: 0x265c2e, roughness: 0.82, flatShading: true }),
-        treePositions.length
+      const pineDarkMat = applyInstancedAnimation(
+        new THREE.MeshStandardMaterial({ color: 0x1f5129, roughness: 0.82, flatShading: true }),
+        this.instancedTime, 'wind', 1.0
       );
-      const canopyTop = new THREE.InstancedMesh(
-        new THREE.ConeGeometry(0.34, 0.72, 7),
-        new THREE.MeshStandardMaterial({ color: 0x35783d, roughness: 0.78, flatShading: true }),
-        treePositions.length
+      const pineMidMat = applyInstancedAnimation(
+        new THREE.MeshStandardMaterial({ color: 0x2c6a35, roughness: 0.8, flatShading: true }),
+        this.instancedTime, 'wind', 1.3
       );
+      const pineTopMat = applyInstancedAnimation(
+        new THREE.MeshStandardMaterial({ color: 0x3d8243, roughness: 0.76, flatShading: true }),
+        this.instancedTime, 'wind', 1.6
+      );
+      const canopyLow = new THREE.InstancedMesh(new THREE.ConeGeometry(0.52, 0.72, 9), pineDarkMat, treePositions.length);
+      const canopyMid = new THREE.InstancedMesh(new THREE.ConeGeometry(0.42, 0.64, 9), pineMidMat, treePositions.length);
+      const canopyTop = new THREE.InstancedMesh(new THREE.ConeGeometry(0.28, 0.56, 9), pineTopMat, treePositions.length);
       canopyLow.castShadow = true;
+      canopyMid.castShadow = true;
 
       treePositions.forEach((p, idx) => {
-        dummy.position.set(p.x, 0.32, p.z);
+        dummy.position.set(p.x, 0.36, p.z);
         dummy.scale.setScalar(p.s);
         dummy.rotation.y = p.x * 1.7;
         dummy.updateMatrix();
         trunks.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(p.x, 0.32 + 0.42 * p.s, p.z);
+        dummy.position.set(p.x, 0.36 + 0.42 * p.s, p.z);
         dummy.updateMatrix();
         canopyLow.setMatrixAt(idx, dummy.matrix);
 
-        dummy.position.set(p.x, 0.32 + 0.84 * p.s, p.z);
+        dummy.position.set(p.x, 0.36 + 0.78 * p.s, p.z);
+        dummy.updateMatrix();
+        canopyMid.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(p.x, 0.36 + 1.1 * p.s, p.z);
         dummy.updateMatrix();
         canopyTop.setMatrixAt(idx, dummy.matrix);
       });
-      scene.add(trunks, canopyLow, canopyTop);
+      scene.add(trunks, canopyLow, canopyMid, canopyTop);
     }
 
     if (mountainPositions.length > 0) {
       const peakGeo = new THREE.ConeGeometry(1.22, 2.55, 6);
       const peakMat = new THREE.MeshStandardMaterial({ color: 0x5d5a54, roughness: 0.92, flatShading: true });
-      const snowGeo = new THREE.ConeGeometry(0.45, 0.78, 6);
-      const snowMat = new THREE.MeshStandardMaterial({ color: 0xeae5db, roughness: 0.72, flatShading: true });
+      // 雪帽是山錐頂端的放大複本（同稜面、同斜率），稍微外擴以蓋住灰色山尖
+      const snowRatio = 0.38;
+      const snowGeo = new THREE.ConeGeometry(1.22 * snowRatio * 1.05, 2.55 * snowRatio, 6);
+      snowGeo.translate(0, (2.55 * (1 - snowRatio)) / 2 + 0.02, 0);
+      const snowMat = new THREE.MeshStandardMaterial({ color: 0xaab4c0, roughness: 0.82, flatShading: true });
 
       const peaks = new THREE.InstancedMesh(peakGeo, peakMat, mountainPositions.length);
       const caps = new THREE.InstancedMesh(snowGeo, snowMat, mountainPositions.length);
@@ -396,10 +488,6 @@ export class Scene3DEngine {
         dummy.rotation.y = (p.x + p.z) * 0.8;
         dummy.updateMatrix();
         peaks.setMatrixAt(idx, dummy.matrix);
-
-        dummy.position.set(p.x, 0.95 + 0.38 * p.s + 0.98 * p.s, p.z);
-        dummy.scale.set(p.s * 0.88, p.s * 0.95, p.s * 0.88);
-        dummy.updateMatrix();
         caps.setMatrixAt(idx, dummy.matrix);
       });
       scene.add(peaks, caps);
@@ -414,24 +502,27 @@ export class Scene3DEngine {
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xbcb3a3,
       map: brickTex.map,
-      bumpMap: brickTex.bumpMap,
-      bumpScale: 0.04,
-      roughness: 0.82,
+      normalMap: brickTex.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: brickTex.roughnessMap,
+      roughness: 1.15,
     });
     const roofCrimson = new THREE.MeshStandardMaterial({
       color: 0x8f2822,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.05,
-      roughness: 0.35,
+      normalMap: roofTex.normalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: 1.35,
       metalness: 0.2,
     });
     const roofGold = new THREE.MeshStandardMaterial({
       color: 0xd9a12b,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.05,
-      roughness: 0.25,
+      normalMap: roofTex.normalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: 0.95,
       metalness: 0.45,
     });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6bc55, roughness: 0.22, metalness: 0.85 });
@@ -534,14 +625,17 @@ export class Scene3DEngine {
   }
 
   syncOverworldParty(activeGenerals, playerPos) {
-    for (const m of this.partyMeshes) {
-      this.overworldScene.remove(m);
-    }
+    for (const m of this.partyMeshes) retireObject3D(this.overworldScene, m);
     this.partyMeshes = [];
 
     activeGenerals.forEach((g, idx) => {
-      const mesh = createHeroicGeneralMesh(g.appearance, g.weaponType, { id: g.id, scale: 0.72 });
+      const mesh = createHeroicGeneralMesh(g.appearance, g.weaponType, {
+        id: g.id,
+        scale: 0.72,
+        mounted: this.isDesktopGPU && isCavalryGeneral(g.id),
+      });
       mesh.position.set(playerPos.x, 0.12, playerPos.z + idx * 0.95);
+      disableGroundRingDepth(mesh);
       this.overworldScene.add(mesh);
       this.partyMeshes.push(mesh);
     });
@@ -561,7 +655,7 @@ export class Scene3DEngine {
       if (this.pathHistory.length > 90) this.pathHistory.pop();
     }
 
-    const t = this.clock.getElapsedTime();
+    const t = this.timer.getElapsed();
 
     this.partyMeshes.forEach((mesh, idx) => {
       const histIdx = Math.min(idx * 8, this.pathHistory.length - 1);
@@ -626,8 +720,9 @@ export class Scene3DEngine {
     const sun = new THREE.DirectionalLight(0xffe7bd, 1.72);
     sun.position.set(18, 30, 16);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 1024;
-    sun.shadow.mapSize.height = 1024;
+    sun.shadow.mapSize.width = this.isDesktopGPU ? 2048 : 1024;
+    sun.shadow.mapSize.height = this.isDesktopGPU ? 2048 : 1024;
+    sun.shadow.normalBias = 0.02;
     const d = 26;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
@@ -671,15 +766,23 @@ export class Scene3DEngine {
     const scene = this.battleScene;
     scene.fog = new THREE.FogExp2(0x3a4854, 0.018);
 
-    this.battleHemi = new THREE.HemisphereLight(0xffeec8, 0x2c2930, 0.95);
+    this.battleHemi = new THREE.HemisphereLight(0xffeec8, 0x2c2930, 0.45);
     scene.add(this.battleHemi);
 
-    this.battleSun = new THREE.DirectionalLight(0xffebd0, 1.85);
+    this.battleSun = new THREE.DirectionalLight(0xffebd0, 2.3);
     this.battleSun.position.set(10, 18, 12);
     this.battleSun.castShadow = true;
-    this.battleSun.shadow.mapSize.width = 2048;
-    this.battleSun.shadow.mapSize.height = 2048;
+    this.battleSun.shadow.mapSize.width = this.shadowRes;
+    this.battleSun.shadow.mapSize.height = this.shadowRes;
     this.battleSun.shadow.bias = -0.0006;
+    this.battleSun.shadow.normalBias = 0.02;
+    const bd = 16;
+    this.battleSun.shadow.camera.left = -bd;
+    this.battleSun.shadow.camera.right = bd;
+    this.battleSun.shadow.camera.top = bd;
+    this.battleSun.shadow.camera.bottom = -bd;
+    this.battleSun.shadow.camera.near = 1;
+    this.battleSun.shadow.camera.far = 60;
     scene.add(this.battleSun);
 
     // Dramatic AAA Rim Backlight for heroic armor silhouette gleam!
@@ -692,7 +795,7 @@ export class Scene3DEngine {
 
     this.battleActiveRing = new THREE.Mesh(
       new THREE.RingGeometry(0.68, 0.88, 32),
-      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.95, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
     );
     this.battleActiveRing.rotation.x = -Math.PI / 2;
     this.battleActiveRing.position.y = 0.06;
@@ -704,12 +807,11 @@ export class Scene3DEngine {
     this.mode = 'battle';
     const scene = this.battleScene;
 
-    while (this.battleEnvGroup.children.length > 0) {
-      this.battleEnvGroup.remove(this.battleEnvGroup.children[0]);
-    }
-    for (const entry of this.battleUnitMeshes.values()) {
-      scene.remove(entry.mesh);
-    }
+    // 釋放上一場的 GPU 資源（貼圖來自共用快取，不會被釋放）
+    this._clearBattleEffects();
+    for (const child of [...this.battleEnvGroup.children]) retireObject3D(scene, child);
+    this.battleSky = null;
+    for (const entry of this.battleUnitMeshes.values()) retireObject3D(scene, entry.mesh);
     this.battleUnitMeshes.clear();
     this.battleEmbers = [];
     this.battleWaterMat = null;
@@ -754,7 +856,12 @@ export class Scene3DEngine {
       // Detailed Wooden Warship Deck with Planks & Gunwales
       const deck = new THREE.Mesh(
         new THREE.BoxGeometry(17.5, 0.55, 11.5),
-        new THREE.MeshStandardMaterial({ color: 0x5c3920, bumpMap: terrainBump, bumpScale: 0.05, roughness: 0.8 })
+        new THREE.MeshStandardMaterial({
+          color: 0x5c3920,
+          normalMap: terrainBump.userData.normalMap,
+          normalScale: new THREE.Vector2(0.8, 0.8),
+          roughness: 0.8,
+        })
       );
       deck.position.y = -0.22;
       deck.receiveShadow = true;
@@ -797,8 +904,8 @@ export class Scene3DEngine {
         new THREE.MeshStandardMaterial({
           color: 0xd8cfc0,
           map: flagTex.map,
-          bumpMap: flagTex.bumpMap,
-          bumpScale: 0.04,
+          normalMap: flagTex.normalMap,
+          normalScale: new THREE.Vector2(1.0, 1.0),
           roughnessMap: flagTex.roughnessMap,
           roughness: 0.5,
         })
@@ -813,7 +920,8 @@ export class Scene3DEngine {
       );
       hallWall.position.set(0, 2.7, -9.2);
       const palRoof = createCurvedChineseRoof(29, 5.8, 3.2, new THREE.MeshStandardMaterial({
-        color: 0xe3a832, map: roofTex.map, bumpMap: roofTex.bumpMap, bumpScale: 0.06, roughness: 0.22, metalness: 0.5,
+        color: 0xe3a832, map: roofTex.map, normalMap: roofTex.normalMap, normalScale: new THREE.Vector2(1.0, 1.0),
+        roughnessMap: roofTex.roughnessMap, roughness: 0.9, metalness: 0.5,
       }), goldMat, darkWoodMat);
       palRoof.position.set(0, 5.45, -9.2);
       this.battleEnvGroup.add(hallWall, palRoof);
@@ -833,9 +941,10 @@ export class Scene3DEngine {
         new THREE.PlaneGeometry(70, 56),
         new THREE.MeshStandardMaterial({
           map: bfTex.map,
-          bumpMap: bfTex.bumpMap,
-          bumpScale: 0.12,
-          roughness: 0.88,
+          normalMap: bfTex.normalMap,
+          normalScale: new THREE.Vector2(1.1, 1.1),
+          roughnessMap: bfTex.roughnessMap,
+          roughness: 0.9,
         })
       );
       floor.rotation.x = -Math.PI / 2;
@@ -877,11 +986,15 @@ export class Scene3DEngine {
       });
 
       if (envType === 'pass' || envType === 'city') {
-        const wallMat = new THREE.MeshStandardMaterial({ color: 0x8e867a, map: brickTex.map, bumpMap: brickTex.bumpMap, bumpScale: 0.06, roughness: 0.84 });
+        const wallMat = new THREE.MeshStandardMaterial({
+          color: 0x8e867a, map: brickTex.map, normalMap: brickTex.normalMap, normalScale: new THREE.Vector2(1.2, 1.2),
+          roughnessMap: brickTex.roughnessMap, roughness: 1.15,
+        });
         const wall = new THREE.Mesh(new THREE.BoxGeometry(30, 5.2, 2.2), wallMat);
         wall.position.set(0, 2.6, -10.0);
         const gateRoof = createCurvedChineseRoof(12.2, 4.6, 2.3, new THREE.MeshStandardMaterial({
-          color: 0x6e2720, map: roofTex.map, bumpMap: roofTex.bumpMap, bumpScale: 0.06, roughness: 0.38,
+          color: 0x6e2720, map: roofTex.map, normalMap: roofTex.normalMap, normalScale: new THREE.Vector2(1.0, 1.0),
+          roughnessMap: roofTex.roughnessMap, roughness: 1.35,
         }), goldMat, darkWoodMat);
         gateRoof.position.set(0, 5.25, -10.0);
         this.battleEnvGroup.add(wall, gateRoof);
@@ -902,14 +1015,27 @@ export class Scene3DEngine {
       }
     }
 
+    // Hundreds-strong Instanced Army Ranks behind each side (百人軍陣)
+    if (envType !== 'chibi') {
+      const pFaction = playerUnits[0]?.appearance?.armor ?? 0x2d7d46;
+      const eFaction = enemyUnits[0]?.appearance?.armor ?? 0x8c7026;
+      this._spawnArmyRanks(1, pFaction, playerUnits[0]?.appearance?.plume ?? 0xc0392b);
+      this._spawnArmyRanks(-1, eFaction, enemyUnits[0]?.appearance?.plume ?? 0xfacc15);
+    }
+
     // Heroic AAA Lineup — Player Side (Right)
     const pCount = playerUnits.length;
     playerUnits.forEach((u, idx) => {
       const zSpread = (idx - (pCount - 1) / 2) * 1.9;
       const xPos = 3.8 + (idx % 2) * 0.65;
-      const mesh = createHeroicGeneralMesh(u.appearance, u.weaponType, { id: u.id, scale: 1.08 });
+      const mesh = createHeroicGeneralMesh(u.appearance, u.weaponType, {
+        id: u.id,
+        scale: 1.08,
+        mounted: this.isDesktopGPU && isCavalryGeneral(u.id),
+      });
       mesh.position.set(xPos, 0, zSpread);
       mesh.rotation.y = -Math.PI / 2;
+      disableGroundRingDepth(mesh);
       scene.add(mesh);
       this.battleUnitMeshes.set(u.uid, {
         mesh,
@@ -928,9 +1054,11 @@ export class Scene3DEngine {
         id: u.id,
         scale: 1.08,
         isBoss: !!u.isBoss,
+        mounted: this.isDesktopGPU && isCavalryGeneral(u.id),
       });
       mesh.position.set(xPos, 0, zSpread);
       mesh.rotation.y = Math.PI / 2;
+      disableGroundRingDepth(mesh);
       scene.add(mesh);
       this.battleUnitMeshes.set(u.uid, {
         mesh,
@@ -945,9 +1073,127 @@ export class Scene3DEngine {
     this.battleCamera.lookAt(this.battleLookAt);
   }
 
+  /** 移除並釋放上一場殘留的刀光、斬擊弧、衝擊波與粒子 */
+  _clearBattleEffects() {
+    for (const list of [this.ribbons, this.slashArcs, this.shockwaves, this.particles]) {
+      for (const { mesh } of list) retireObject3D(this.battleScene, mesh);
+      list.length = 0;
+    }
+  }
+
   returnToOverworld() {
     this.mode = 'overworld';
     this.battleActiveRing.visible = false;
+  }
+
+  /**
+   * InstancedMesh soldier ranks: body (含雙腿與戰裙), head, helmet, shield & spear — 5 draw calls per army.
+   * side: 1 = player (right, +x), -1 = enemy (left, -x)
+   */
+  _spawnArmyRanks(side, armorHex, plumeHex) {
+    const cols = this.isDesktopGPU ? 13 : 6;
+    const rows = this.isDesktopGPU ? 5 : 3;
+    const count = cols * rows;
+
+    const bodyMat = applyInstancedAnimation(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.55, vertexColors: true }),
+      this.instancedTime, 'march', 1.0
+    );
+    const skinMat = applyInstancedAnimation(
+      new THREE.MeshStandardMaterial({ color: 0xe3b892, roughness: 0.6 }),
+      this.instancedTime, 'march', 1.0
+    );
+    const helmMat = applyInstancedAnimation(
+      new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.25, metalness: 0.85 }),
+      this.instancedTime, 'march', 1.0
+    );
+    const shieldMat = applyInstancedAnimation(
+      new THREE.MeshStandardMaterial({ color: plumeHex, roughness: 0.5, metalness: 0.2 }),
+      this.instancedTime, 'march', 1.0
+    );
+    const spearMat = applyInstancedAnimation(
+      new THREE.MeshStandardMaterial({ color: 0xd8dee8, roughness: 0.2, metalness: 0.9 }),
+      this.instancedTime, 'march', 1.0
+    );
+
+    // 零件座標：正面 +z（rotation.y 之後朝向敵軍），盾在左手、槍在右手
+    const bodyGeo = createSoldierBodyGeometry();
+    const headGeo = new THREE.SphereGeometry(0.12, 10, 8);
+    headGeo.translate(0, 1.18, 0);
+    const helmGeo = createSoldierHelmGeometry();
+    const shieldGeo = new THREE.BoxGeometry(0.36, 0.5, 0.05);
+    shieldGeo.translate(0.14, 0.7, 0.22);
+    const spearGeo = new THREE.CylinderGeometry(0.014, 0.014, 2.2, 5);
+    spearGeo.translate(-0.24, 1.13, 0.06); // 槍尾略高於地面
+
+    const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, count);
+    const heads = new THREE.InstancedMesh(headGeo, skinMat, count);
+    const helms = new THREE.InstancedMesh(helmGeo, helmMat, count);
+    const shields = new THREE.InstancedMesh(shieldGeo, shieldMat, count);
+    const spears = new THREE.InstancedMesh(spearGeo, spearMat, count);
+    bodies.castShadow = true;
+    shields.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    const baseCol = new THREE.Color(armorHex);
+    const tmpCol = new THREE.Color();
+    let i = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const jitterX = Math.sin(r * 12.9 + c * 7.3) * 0.12;
+        const jitterZ = Math.cos(r * 5.1 + c * 9.7) * 0.1;
+        const x = side * (3.0 + c * 0.72 + (r % 2) * 0.36 + jitterX);
+        const z = -4.7 - r * 0.85 + jitterZ;
+        // 略為下沉，抵銷行軍起伏（最多上抬 0.045），腳不懸空
+        dummy.position.set(x, -0.02, z);
+        dummy.rotation.set(0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+        dummy.scale.setScalar(0.92 + Math.abs(Math.sin(c * 3.1 + r)) * 0.14);
+        dummy.updateMatrix();
+        for (const im of [bodies, heads, helms, shields, spears]) im.setMatrixAt(i, dummy.matrix);
+
+        tmpCol.copy(baseCol).offsetHSL(0, 0, (Math.sin(i * 2.7) * 0.5) * 0.08);
+        bodies.setColorAt(i, tmpCol);
+        i++;
+      }
+    }
+    bodies.instanceColor.needsUpdate = true;
+    this.battleEnvGroup.add(bodies, heads, helms, shields, spears);
+  }
+
+  /**
+   * 3D Curved Weapon Slash Ribbon (HDR GLSL blade-trail arc that ignites UnrealBloom)
+   */
+  spawnRibbonSlash(pos, colorHex = 0xffdf78, { radius = 1.25, width = 0.7, arc = Math.PI * 1.15, tilt = null } = {}) {
+    const segs = 40;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const inner = radius - width;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const a = -arc / 2 + t * arc;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      positions.push(ca * inner, sa * inner, 0, ca * radius, sa * radius, 0);
+      uvs.push(t, 0, t, 1);
+      if (i < segs) {
+        const b = i * 2;
+        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+
+    const mat = createSlashRibbonMaterial(colorHex, 0xffffff);
+    const ribbon = new THREE.Mesh(geo, mat);
+    ribbon.position.copy(pos);
+    if (tilt) ribbon.rotation.copy(tilt);
+    else ribbon.rotation.set(-0.35 + Math.random() * 0.7, Math.random() * Math.PI, Math.random() * Math.PI);
+    ribbon.renderOrder = 5;
+    this.battleScene.add(ribbon);
+    this.ribbons.push({ mesh: ribbon, life: 0, maxLife: 0.42 });
   }
 
   highlightBattleUnit(uid) {
@@ -971,7 +1217,9 @@ export class Scene3DEngine {
     const strikePos = targetPos.add(dir.multiplyScalar(1.45));
 
     atk.anim = { type: 'lunge', elapsed: 0, duration: 0.48, strikePos };
-    this.spawnSlashArc(tgt.homePos.clone().add(new THREE.Vector3(0, 1.15, 0)), atk.side === 'player' ? 0xffdf78 : 0xff6b52);
+    const slashCol = atk.side === 'player' ? 0xffdf78 : 0xff6b52;
+    this.spawnSlashArc(tgt.homePos.clone().add(new THREE.Vector3(0, 1.15, 0)), slashCol);
+    this.spawnRibbonSlash(tgt.homePos.clone().add(new THREE.Vector3(0, 1.2, 0)), slashCol);
     this.triggerShake(0.2);
   }
 
@@ -983,6 +1231,7 @@ export class Scene3DEngine {
         transparent: true,
         opacity: 0.96,
         side: THREE.DoubleSide,
+        depthWrite: false,
       })
     );
     arc.position.copy(pos);
@@ -1007,13 +1256,22 @@ export class Scene3DEngine {
     const col = vfxType === 'musou_jade' ? 0x34f0a8 : vfxType === 'musou_silver' ? 0x93d5ff : 0xffd54f;
     this.spawnShockwave(atk.homePos.clone(), col);
     this.spawnSlashArc(atk.homePos.clone().add(new THREE.Vector3(0, 1.2, 0)), col);
+    const center = atk.homePos.clone().add(new THREE.Vector3(0, 1.2, 0));
+    for (let k = 0; k < 3; k++) {
+      this.spawnRibbonSlash(center, col, {
+        radius: 1.6 + k * 0.45,
+        width: 0.85,
+        arc: Math.PI * 1.6,
+        tilt: new THREE.Euler(-Math.PI / 2 + (k - 1) * 0.35, 0, k * 2.1),
+      });
+    }
     this.spawnVFX(vfxType, atk.homePos.clone().add(new THREE.Vector3(0, 1.15, 0)));
   }
 
   spawnShockwave(origin, colorHex = 0xffd54f) {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.98, 36),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1, side: THREE.DoubleSide, depthWrite: false })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(origin.x, 0.25, origin.z);
@@ -1114,8 +1372,10 @@ export class Scene3DEngine {
   // FRAME UPDATE & AAA POST-PROCESSED RENDER
   // =========================================================================
   render(townMoveState = null) {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    const elapsed = this.clock.getElapsedTime();
+    this.timer.update();
+    const dt = Math.min(this.timer.getDelta(), 0.05);
+    const elapsed = this.timer.getElapsed();
+    this.instancedTime.value = elapsed;
 
     if (this.mode === 'overworld') {
       if (this.overworldSky?.material?.uniforms?.uTime) {
@@ -1127,7 +1387,11 @@ export class Scene3DEngine {
       for (const { flag } of this.cityObjects.values()) {
         flag.rotation.y = Math.sin(elapsed * 3.5 + flag.position.x) * 0.22;
       }
+      // 雲只在高鏡位（標題畫面）顯示，鏡頭降到遊戲高度時淡出，避免穿進雲裡
+      const cloudFade = THREE.MathUtils.smoothstep(this.overworldCamera.position.y, 12.6, 15.5);
+      this.cloudMat.opacity = 0.48 * cloudFade;
       for (const c of this.clouds) {
+        c.group.visible = cloudFade > 0.01;
         c.group.position.x += dt * c.speed;
         if (c.group.position.x > 36) c.group.position.x = -36;
       }
@@ -1211,6 +1475,22 @@ export class Scene3DEngine {
         }
       }
 
+      // HDR Ribbon Blade Trails
+      for (let i = this.ribbons.length - 1; i >= 0; i--) {
+        const rb = this.ribbons[i];
+        rb.life += dt;
+        const p = rb.life / rb.maxLife;
+        rb.mesh.material.uniforms.uProgress.value = p * 1.15;
+        rb.mesh.material.uniforms.uTime.value = elapsed;
+        rb.mesh.scale.setScalar(1 + p * 0.35);
+        if (p >= 1) {
+          this.battleScene.remove(rb.mesh);
+          rb.mesh.geometry.dispose();
+          rb.mesh.material.dispose();
+          this.ribbons.splice(i, 1);
+        }
+      }
+
       // Shockwaves
       for (let i = this.shockwaves.length - 1; i >= 0; i--) {
         const sw = this.shockwaves[i];
@@ -1276,7 +1556,9 @@ export class Scene3DEngine {
       this.renderPass.camera = this.battleCamera;
     }
 
-    // Render through AAA EffectComposer (UnrealBloom + ACES OutputPass)
+    // Render through Desktop-GPU EffectComposer (4x MSAA + SSAO + UnrealBloom + ACES OutputPass)
+    this.ssaoPass.camera = this.renderPass.camera;
     this.composer.render();
+    flushRetired(this.renderPass.scene);
   }
 }

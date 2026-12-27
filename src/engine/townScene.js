@@ -13,6 +13,10 @@ import {
   createAtmosphericSkyDome,
   createCurvedChineseRoof,
 } from './aaaMaterials.js';
+import { mergeStaticMeshes, retireObject3D } from './meshUtils.js';
+
+/** 法線強度（u、v 同值） */
+const townNormalScale = (s) => new THREE.Vector2(s, s);
 
 const TOWN_CHEST_REWARDS = {
   zhuojun: [
@@ -65,6 +69,7 @@ function createSignboardSprite(text, bgHex = '#23140f', borderHex = '#e6bd64') {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  sprite.material.userData.ownsMap = true; // 專屬 CanvasTexture，可隨場景釋放
   sprite.scale.set(3.4, 1.0, 1);
   return sprite;
 }
@@ -106,6 +111,8 @@ export class Town3DBuilder {
     this.banners = [];
     this.strollers = [];
     this.petals = [];
+    this.petalMesh = null;
+    this.sharedMats = new Map();
     this.forgeLight = null;
     this.skyDome = null;
     this.playerPos = { x: 0, z: 10.6 };
@@ -144,24 +151,26 @@ export class Town3DBuilder {
     const mainRoofMat = new THREE.MeshStandardMaterial({
       color: roofColorHex,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.06,
-      roughness: isImperial ? 0.26 : 0.38,
+      normalMap: roofTex.normalMap,
+      normalScale: townNormalScale(0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: isImperial ? 0.65 : 0.95, // 乘上粗糙度貼圖（平均約 0.4）後接近原本質感
       metalness: isImperial ? 0.38 : 0.16,
     });
 
     const brickMat = new THREE.MeshStandardMaterial({
       color: 0x999286,
       map: brickTex.map,
-      bumpMap: brickTex.bumpMap,
-      bumpScale: 0.055,
-      roughness: 0.84,
+      normalMap: brickTex.normalMap,
+      normalScale: townNormalScale(1.0),
+      roughnessMap: brickTex.roughnessMap,
+      roughness: 1.2,
     });
 
     const plasterMat = new THREE.MeshStandardMaterial({
       map: plasterTex.map,
-      bumpMap: plasterTex.bumpMap,
-      bumpScale: 0.025,
+      normalMap: plasterTex.normalMap,
+      normalScale: townNormalScale(0.6),
       roughness: 0.78,
     });
 
@@ -188,8 +197,8 @@ export class Town3DBuilder {
       new THREE.MeshStandardMaterial({
         color: 0xb0a998,
         map: flagTex.map,
-        bumpMap: flagTex.bumpMap,
-        bumpScale: 0.04,
+        normalMap: flagTex.normalMap,
+        normalScale: townNormalScale(0.9),
         roughnessMap: flagTex.roughnessMap,
         roughness: 0.78,
       })
@@ -201,8 +210,8 @@ export class Town3DBuilder {
     const roadMat = new THREE.MeshStandardMaterial({
       color: 0xd8d0be,
       map: roadTex.map,
-      bumpMap: roadTex.bumpMap,
-      bumpScale: 0.05,
+      normalMap: roadTex.normalMap,
+      normalScale: townNormalScale(1.0),
       roughnessMap: roadTex.roughnessMap,
       roughness: 0.62,
       metalness: 0.06,
@@ -225,9 +234,10 @@ export class Town3DBuilder {
       new THREE.MeshStandardMaterial({
         color: 0xe2d9c5,
         map: flagTex.map,
-        bumpMap: flagTex.bumpMap,
-        bumpScale: 0.03,
-        roughness: 0.56,
+        normalMap: flagTex.normalMap,
+        normalScale: townNormalScale(0.7),
+        roughnessMap: flagTex.roughnessMap,
+        roughness: 1.15,
       })
     );
     plaza.position.set(0, 0.04, 1.2);
@@ -250,9 +260,10 @@ export class Town3DBuilder {
     const palaceRoofMat = new THREE.MeshStandardMaterial({
       color: isImperial ? 0xe0a62f : 0x7d251e,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.065,
-      roughness: 0.25,
+      normalMap: roofTex.normalMap,
+      normalScale: townNormalScale(0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: 0.65,
       metalness: 0.4,
     });
     this._buildPavilion({
@@ -317,9 +328,10 @@ export class Town3DBuilder {
     const slateRoofMat = new THREE.MeshStandardMaterial({
       color: 0x454a52,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.45,
+      normalMap: roofTex.normalMap,
+      normalScale: townNormalScale(0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: 1.1,
       metalness: 0.24,
     });
     this._buildPavilion({
@@ -353,9 +365,10 @@ export class Town3DBuilder {
     const jadeRoofMat = new THREE.MeshStandardMaterial({
       color: 0x265c45,
       map: roofTex.map,
-      bumpMap: roofTex.bumpMap,
-      bumpScale: 0.06,
-      roughness: 0.3,
+      normalMap: roofTex.normalMap,
+      normalScale: townNormalScale(0.9),
+      roughnessMap: roofTex.roughnessMap,
+      roughness: 0.75,
       metalness: 0.25,
     });
     this._buildPavilion({
@@ -401,7 +414,7 @@ export class Town3DBuilder {
     // === SOUTH GATE EXIT INTERACTABLE ===
     const exitMat = new THREE.Mesh(
       new THREE.RingGeometry(1.1, 1.5, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffd24d, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xffd24d, transparent: true, opacity: 0.85, side: THREE.DoubleSide, forceSinglePass: true })
     );
     exitMat.rotation.x = -Math.PI / 2;
     exitMat.position.set(0, 0.05, 17.6);
@@ -424,6 +437,7 @@ export class Town3DBuilder {
       const gMesh = createTownNPCMesh('guard');
       gMesh.position.set(gx, 0, 16.6);
       gMesh.rotation.y = Math.PI;
+      gMesh.userData.noMerge = true; // 角色網格由 characterModels 自行合併
       this.root.add(gMesh);
     });
 
@@ -435,6 +449,14 @@ export class Town3DBuilder {
 
     // === HIDDEN 3D TREASURE CHESTS ===
     this._spawnTreasureChests(loc, state, goldMat);
+
+    // === 合併靜態建築與裝飾以降低 draw call ===
+    // 燈籠、幡旗、寶箱蓋會在執行期旋轉，列為 anchors；角色以 noMerge 排除
+    mergeStaticMeshes(this.root, [
+      ...this.lanterns.map((l) => l.group),
+      ...this.banners.map((b) => b.mesh),
+      ...[...this.chestMeshes.values()].map((c) => c.lidPivot),
+    ]);
 
     // === PLAYER HERO + PARTY LEADER ===
     this.playerPos = { x: 0, z: 10.6 };
@@ -486,7 +508,7 @@ export class Town3DBuilder {
   _buildArchway(x, z, text, roofMat, pillarMat, goldMat, darkWoodMat) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
-    const stonePlinthMat = new THREE.MeshStandardMaterial({ color: 0xcbc2b0, roughness: 0.65 });
+    const stonePlinthMat = this._sharedMat('plinth', { color: 0xcbc2b0, roughness: 0.65 });
 
     [-3.8, 3.8].forEach((px) => {
       const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.55, 8), stonePlinthMat);
@@ -554,7 +576,7 @@ export class Town3DBuilder {
     }
 
     // Carved Wooden Doorway Frame
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x451a14, roughness: 0.6 });
+    const doorMat = this._sharedMat('door', { color: 0x451a14, roughness: 0.6 });
     const isFacingCenterZ = x === 0;
     const door = new THREE.Mesh(
       new THREE.BoxGeometry(isFacingCenterZ ? 2.2 : 0.16, 2.35, isFacingCenterZ ? 0.16 : 2.0),
@@ -569,7 +591,7 @@ export class Town3DBuilder {
 
     // Warm Glowing Paper Lattice Windows (triggers tasteful UnrealBloom!)
     if (warmWindows) {
-      const winMat = new THREE.MeshStandardMaterial({
+      const winMat = this._sharedMat('window', {
         color: 0xffe4a0,
         emissive: 0xffa838,
         emissiveIntensity: 1.25,
@@ -626,7 +648,7 @@ export class Town3DBuilder {
     if (hasForge) {
       const furnace = new THREE.Mesh(
         new THREE.CylinderGeometry(0.68, 0.9, 1.2, 10),
-        new THREE.MeshStandardMaterial({ color: 0x35302d, roughness: 0.92 })
+        this._sharedMat('furnace', { color: 0x35302d, roughness: 0.92 })
       );
       furnace.position.set(w / 2 + 1.15, 0.6, 1.25);
       const fireCore = new THREE.Mesh(
@@ -652,6 +674,7 @@ export class Town3DBuilder {
         new THREE.MeshStandardMaterial({ map: bTex, side: THREE.DoubleSide, roughness: 0.55 })
       );
       flag.position.set(bx + (isFacingCenterZ ? 0.42 : x < 0 ? 0.42 : -0.42), 2.75, bz);
+      flag.material.userData.ownsMap = true; // 每次進城新建的幡旗貼圖
       group.add(pole, flag);
       this.banners.push({ mesh: flag, phase: x + z });
     }
@@ -690,8 +713,11 @@ export class Town3DBuilder {
     const flagMat = new THREE.MeshStandardMaterial({
       color: 0x26804e,
       map: silkTex.map,
+      normalMap: silkTex.normalMap,
+      normalScale: townNormalScale(0.8),
+      roughnessMap: silkTex.roughnessMap,
       side: THREE.DoubleSide,
-      roughness: 0.55,
+      roughness: 1.0,
     });
     [[-4.1, -3.4], [4.1, -3.4], [4.1, 3.4], [-4.1, 3.4]].forEach(([px, pz]) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 4.0, 8), darkWoodMat);
@@ -724,6 +750,7 @@ export class Town3DBuilder {
     reserves.forEach((gen, idx) => {
       const m = createHeroicGeneralMesh(gen.appearance, gen.weaponType, { id: gen.id, scale: 0.94 });
       m.position.set(-1.3 + idx * 1.45, 0, -1.6);
+      m.userData.noMerge = true;
       g.add(m);
     });
 
@@ -740,7 +767,7 @@ export class Town3DBuilder {
     group.position.set(x, y, z);
     const bulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.26, 12, 10),
-      new THREE.MeshStandardMaterial({
+      this._sharedMat('lanternBulb', {
         color: 0xff4526,
         emissive: 0xff6b24,
         emissiveIntensity: 1.55, // Crisp warm UnrealBloom glow!
@@ -749,10 +776,10 @@ export class Town3DBuilder {
     bulb.scale.set(0.95, 1.28, 0.95);
     const cap = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe6bc55, metalness: 0.8, roughness: 0.25 })
+      this._sharedMat('lanternCap', { color: 0xe6bc55, metalness: 0.8, roughness: 0.25 })
     );
     cap.position.y = 0.3;
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 6), new THREE.MeshBasicMaterial({ color: 0xe6392e }));
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 6), this._sharedMat('lanternTassel', { color: 0xe6392e }, THREE.MeshBasicMaterial));
     tassel.position.y = -0.42;
     tassel.rotation.x = Math.PI;
     group.add(bulb, cap, tassel);
@@ -776,7 +803,7 @@ export class Town3DBuilder {
         for (let i = 0; i < 5; i++) {
           const stalk = new THREE.Mesh(
             new THREE.CylinderGeometry(0.075, 0.1, 3.8 + (i % 2) * 0.9, 6),
-            new THREE.MeshStandardMaterial({ color: 0x4aa35a, roughness: 0.55 })
+            this._sharedMat('bamboo', { color: 0x4aa35a, roughness: 0.55 })
           );
           stalk.position.set((i - 2) * 0.26, 1.9, ((i % 2) - 0.5) * 0.34);
           stalk.rotation.z = (i - 2) * 0.04;
@@ -812,13 +839,19 @@ export class Town3DBuilder {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.88,
+      forceSinglePass: true,
     });
+    // 42 片花瓣用單一 InstancedMesh，dummy 保存各片的位置與旋轉
+    this.petalMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.15, 0.11), petalMat, 42);
+    this.petalMesh.frustumCulled = false; // 花瓣持續移動，不依賴固定的包圍球
     for (let i = 0; i < 42; i++) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.11), petalMat);
-      p.position.set((Math.random() - 0.5) * 34, 0.8 + Math.random() * 6.5, (Math.random() - 0.5) * 34);
-      this.root.add(p);
-      this.petals.push({ mesh: p, speed: 0.38 + Math.random() * 0.55, sway: Math.random() * 6 });
+      const dummy = new THREE.Object3D();
+      dummy.position.set((Math.random() - 0.5) * 34, 0.8 + Math.random() * 6.5, (Math.random() - 0.5) * 34);
+      dummy.updateMatrix();
+      this.petalMesh.setMatrixAt(i, dummy.matrix);
+      this.petals.push({ dummy, speed: 0.38 + Math.random() * 0.55, sway: Math.random() * 6 });
     }
+    this.root.add(this.petalMesh);
 
     // Market Stalls with solid 4-post wooden frames & brocade awnings
     const silkTex = getSilkBrocadeTextures();
@@ -834,7 +867,10 @@ export class Town3DBuilder {
         new THREE.MeshStandardMaterial({
           color: i === 0 ? 0xb53026 : 0x265f8a,
           map: silkTex.map,
-          roughness: 0.55,
+          normalMap: silkTex.normalMap,
+          normalScale: townNormalScale(0.8),
+          roughnessMap: silkTex.roughnessMap,
+          roughness: 1.0,
         })
       );
       canopy.position.y = 2.15;
@@ -851,7 +887,7 @@ export class Town3DBuilder {
       [-0.55, 0.1, 0.62].forEach((jx) => {
         const jar = new THREE.Mesh(
           new THREE.SphereGeometry(0.18, 10, 8),
-          new THREE.MeshStandardMaterial({ color: 0xb06c3b, roughness: 0.35, metalness: 0.12 })
+          this._sharedMat('jar', { color: 0xb06c3b, roughness: 0.35, metalness: 0.12 })
         );
         jar.scale.set(0.85, 1.15, 0.85);
         jar.position.set(jx, 1.02, 0.1);
@@ -867,11 +903,12 @@ export class Town3DBuilder {
     const mesh = createTownNPCMesh(role);
     mesh.position.set(x, 0, z);
     mesh.rotation.y = rotY;
+    mesh.userData.noMerge = true;
     this.root.add(mesh);
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.58, 0.72, 24),
-      new THREE.MeshBasicMaterial({ color: 0xebc25c, transparent: true, opacity: 0.62, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xebc25c, transparent: true, opacity: 0.62, side: THREE.DoubleSide, forceSinglePass: true })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(x, 0.04, z);
@@ -894,6 +931,7 @@ export class Town3DBuilder {
     routes.forEach((r, idx) => {
       const m = createTownNPCMesh('villager');
       m.position.set(r.ax, 0, r.az);
+      m.userData.noMerge = true;
       this.root.add(m);
       this.strollers.push({ mesh: m, ...r, t: idx * 0.33, dir: 1 });
       this.interactables.push({
@@ -937,7 +975,7 @@ export class Town3DBuilder {
 
       const glow = new THREE.Mesh(
         new THREE.RingGeometry(0.62, 0.78, 22),
-        new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: opened ? 0 : 0.9, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: opened ? 0 : 0.9, side: THREE.DoubleSide, forceSinglePass: true })
       );
       glow.rotation.x = -Math.PI / 2;
       glow.position.y = 0.04;
@@ -971,7 +1009,7 @@ export class Town3DBuilder {
   }
 
   syncTownParty(activeGenerals) {
-    for (const m of this.playerMeshes) this.root.remove(m);
+    for (const m of this.playerMeshes) retireObject3D(this.scene, m);
     this.playerMeshes = [];
 
     activeGenerals.slice(0, 3).forEach((g, idx) => {
@@ -1067,17 +1105,20 @@ export class Town3DBuilder {
       this.forgeLight.intensity = 3.2 + Math.sin(elapsed * 14) * 0.7;
     }
 
-    this.petals.forEach((pt) => {
-      pt.mesh.position.y -= dt * pt.speed;
-      pt.mesh.position.x += Math.sin(elapsed + pt.sway) * dt * 0.45;
-      pt.mesh.rotation.x += dt * 1.5;
-      pt.mesh.rotation.y += dt * 1.2;
-      if (pt.mesh.position.y < 0.1) {
-        pt.mesh.position.y = 6.5;
-        pt.mesh.position.x = (Math.random() - 0.5) * 34;
-        pt.mesh.position.z = (Math.random() - 0.5) * 34;
+    this.petals.forEach((pt, i) => {
+      pt.dummy.position.y -= dt * pt.speed;
+      pt.dummy.position.x += Math.sin(elapsed + pt.sway) * dt * 0.45;
+      pt.dummy.rotation.x += dt * 1.5;
+      pt.dummy.rotation.y += dt * 1.2;
+      if (pt.dummy.position.y < 0.1) {
+        pt.dummy.position.y = 6.5;
+        pt.dummy.position.x = (Math.random() - 0.5) * 34;
+        pt.dummy.position.z = (Math.random() - 0.5) * 34;
       }
+      pt.dummy.updateMatrix();
+      this.petalMesh.setMatrixAt(i, pt.dummy.matrix);
     });
+    if (this.petalMesh) this.petalMesh.instanceMatrix.needsUpdate = true;
 
     const targetCamX = THREE.MathUtils.clamp(this.playerPos.x * 0.88, -14, 14);
     const targetCamY = 8.0;
@@ -1088,16 +1129,23 @@ export class Town3DBuilder {
     camera.lookAt(this.playerPos.x, 1.45, this.playerPos.z - 1.4);
   }
 
+  /** 同一次建城內參數相同的材質只建一份，才能合併成同一個 draw call */
+  _sharedMat(key, params, Material = THREE.MeshStandardMaterial) {
+    if (!this.sharedMats.has(key)) this.sharedMats.set(key, new Material(params));
+    return this.sharedMats.get(key);
+  }
+
   clear() {
-    while (this.root.children.length > 0) {
-      this.root.remove(this.root.children[0]);
-    }
+    // 釋放 GPU 資源（aaaMaterials 快取貼圖不受影響）
+    for (const child of [...this.root.children]) retireObject3D(this.scene, child);
     this.colliders = [];
     this.interactables = [];
     this.lanterns = [];
     this.banners = [];
     this.strollers = [];
     this.petals = [];
+    this.petalMesh = null;
+    this.sharedMats.clear();
     this.playerMeshes = [];
     this.chestMeshes.clear();
     this.forgeLight = null;
