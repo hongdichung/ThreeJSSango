@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
-  <script type="module" crossorigin src="./assets/index-Cxn1AzVm.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CxdQAMtA.css">
+  <script type="module" crossorigin src="./assets/index-D2SM-gte.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DVNlccgQ.css">
 </head>
 <body>
   <!-- Fullscreen Three.js 3D Viewport -->
@@ -198,14 +198,39 @@
     </div>
   </section>
 
+  <!-- Dynasty Warriors Musou Cut-In Banner -->
+  <div id="musou-cutin" class="musou-cutin hidden" aria-hidden="true">
+    <div class="musou-cutin-strip">
+      <img id="musou-cutin-img" class="musou-cutin-img" alt="" />
+      <div class="musou-cutin-text">
+        <span id="musou-cutin-hero" class="musou-cutin-hero">關羽</span>
+        <strong id="musou-cutin-art" class="musou-cutin-art">青龍偃月・武聖絕斬</strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chapter Opening Cinematic Title Card -->
+  <div id="chapter-cinematic" class="chapter-cinematic hidden" aria-hidden="true">
+    <div class="cinematic-inner">
+      <div id="cinematic-year" class="cinematic-year">中平元年（184年）</div>
+      <div id="cinematic-title" class="cinematic-title">第一章：黃巾之亂</div>
+      <div id="cinematic-sub" class="cinematic-sub">桃園結義起義兵，廣宗破陣斬張角</div>
+    </div>
+  </div>
+
   <!-- Story Dialogue Overlay -->
   <section id="dialogue-overlay" class="dialogue-overlay hidden">
     <div class="dialogue-box">
-      <div class="dialogue-header">
-        <span id="dialogue-speaker" class="speaker-seal">劉備</span>
-        <span id="dialogue-progress" class="dialogue-progress">1 / 4</span>
+      <div class="dialogue-body-row">
+        <img id="dialogue-portrait" class="dialogue-portrait" alt="" />
+        <div class="dialogue-content-col">
+          <div class="dialogue-header">
+            <span id="dialogue-speaker" class="speaker-seal">劉備</span>
+            <span id="dialogue-progress" class="dialogue-progress">1 / 4</span>
+          </div>
+          <p id="dialogue-text" class="dialogue-text"></p>
+        </div>
       </div>
-      <p id="dialogue-text" class="dialogue-text"></p>
       <div class="dialogue-footer">
         <button id="btn-dialogue-next" class="btn-imperial btn-primary btn-sm">繼續 [Enter]</button>
       </div>
