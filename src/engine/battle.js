@@ -285,9 +285,12 @@ export class BattleEngine {
     const form = this.state.getFormation();
     this.cb.onLog(`★【無雙亂舞】${actor.name} 爆發鬥氣，施展「${art.name}」！`);
     this.cb.onPopup(actor.uid, `無雙・${art.name}`, 'crit');
+    if (this.cb.onMusouCutIn) {
+      this.cb.onMusouCutIn(actor.id, actor.name, art.name);
+    }
     audio.sfx('crit');
     this.scene3d.playMusouAnim(actor.uid, art.vfx);
-    await wait(520);
+    await wait(680);
 
     const targets =
       art.target === 'all_enemies'

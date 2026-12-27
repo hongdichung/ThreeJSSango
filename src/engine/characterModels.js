@@ -143,6 +143,10 @@ export function isCavalryGeneral(generalId) {
   return Boolean(FAMOUS_STEEDS[generalId]);
 }
 
+export function getSteedInfo(generalId) {
+  return FAMOUS_STEEDS[generalId] || null;
+}
+
 /**
  * Real-time AAA Cloth, Plume & Beard Simulation helper for hero war capes
  */

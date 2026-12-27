@@ -83,6 +83,7 @@ setupTouchJoystick();
 const battle = new BattleEngine(state, scene3d, {
   onLog: (msg) => ui.setBattleLog(msg),
   onPopup: (uid, text, cls) => ui.spawnBattlePopup(uid, text, cls),
+  onMusouCutIn: (gid, gname, artName) => ui.showMusouCutIn(gid, gname, artName),
   onUpdateUI: () => ui.refreshBattleHUD(),
   onBattleEnd: (result) => {
     ui.showOverworldHUD();
@@ -128,6 +129,7 @@ const ui = new UIManager(state, scene3d, battle, {
     syncWorldVisuals();
     ui.showOverworldHUD();
     audio.playBGM('overworld');
+    await ui.playChapterCinematic(CHAPTERS[0]);
     await ui.playDialogue(CHAPTERS[0].introDialogue);
     state.save();
   },
@@ -287,6 +289,7 @@ async function runChapterStep(ch, loc) {
     await ui.playDialogue(ch.victoryDialogue);
     state.save();
     syncWorldVisuals();
+    await ui.playChapterCinematic(state.getCurrentChapterData());
     ui.showToast('★ 黃巾之亂平定！進入第二章：討伐董卓！');
     return;
   }
@@ -344,7 +347,11 @@ async function runChapterStep(ch, loc) {
     } else {
       state.chapter = ch.chapter + 1;
       const nextCh = state.getCurrentChapterData();
+      state.save();
+      syncWorldVisuals();
+      await ui.playChapterCinematic(nextCh);
       ui.showToast(`★ 進入 ${nextCh.title}！（軍餉賞賜 +${ch.rewards?.gold || 0} 金）`);
+      return;
     }
   }
 

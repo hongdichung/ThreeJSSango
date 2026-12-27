@@ -124,10 +124,14 @@ export class Scene3DEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    const gl = this.renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuName = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+    const isSoftwareGPU = /SwiftShader|llvmpipe|Software/i.test(gpuName);
     const isMobile = window.innerWidth <= 820;
-    this.isDesktopGPU = !isMobile;
-    this.shadowRes = isMobile ? 1024 : 4096;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.65 : 2));
+    this.isDesktopGPU = !isMobile && !isSoftwareGPU;
+    this.shadowRes = this.isDesktopGPU ? 4096 : 1024;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGPU ? 1 : isMobile ? 1.65 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;

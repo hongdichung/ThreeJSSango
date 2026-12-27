@@ -11,12 +11,14 @@ import {
   getUnlockedStratagems,
   getUnlockedFormations,
 } from '../data/skills.js';
-import { getMusouArt } from '../engine/characterModels.js';
+import { getMusouArt, getSteedInfo } from '../engine/characterModels.js';
+import { SIDE_QUESTS } from '../engine/gameState.js';
+import { getHeroPortraitDataUrl } from './portraits.js';
 import { audio } from '../engine/audio.js';
 
 /**
  * UI Manager — supports Desktop + Mobile Responsive HUD, Virtual Touch Controls,
- * Explorable 3D Town HUD, and Dynasty Warriors Musou Battle UI.
+ * Explorable 3D Town HUD, Hero Portraits, Musou Cut-Ins, Chapter Cinematics, and Side Quests.
  */
 export class UIManager {
   constructor(state, scene3d, battle, handlers) {
@@ -34,7 +36,16 @@ export class UIManager {
       battleHud: document.getElementById('battle-hud'),
       touchControls: document.getElementById('touch-controls'),
       btnTouchAction: document.getElementById('btn-touch-action'),
+      musouCutin: document.getElementById('musou-cutin'),
+      musouCutinImg: document.getElementById('musou-cutin-img'),
+      musouCutinHero: document.getElementById('musou-cutin-hero'),
+      musouCutinArt: document.getElementById('musou-cutin-art'),
+      chapterCinematic: document.getElementById('chapter-cinematic'),
+      cinematicYear: document.getElementById('cinematic-year'),
+      cinematicTitle: document.getElementById('cinematic-title'),
+      cinematicSub: document.getElementById('cinematic-sub'),
       dialogueOverlay: document.getElementById('dialogue-overlay'),
+      dialoguePortrait: document.getElementById('dialogue-portrait'),
       dialogueSpeaker: document.getElementById('dialogue-speaker'),
       dialogueProgress: document.getElementById('dialogue-progress'),
       dialogueText: document.getElementById('dialogue-text'),
@@ -535,9 +546,53 @@ export class UIManager {
   _renderDialogueLine() {
     const line = this.dialogueQueue[this.dialogueIndex];
     if (!line) return;
-    this.el.dialogueSpeaker.textContent = line.speaker || '旁白';
+    const speaker = line.speaker || '旁白';
+    this.el.dialogueSpeaker.textContent = speaker;
     this.el.dialogueProgress.textContent = `${this.dialogueIndex + 1} / ${this.dialogueQueue.length}`;
     this.el.dialogueText.textContent = line.text;
+    if (this.el.dialoguePortrait) {
+      this.el.dialoguePortrait.src = getHeroPortraitDataUrl(speaker);
+    }
+  }
+
+  showMusouCutIn(generalId, generalName, artName) {
+    if (!this.el.musouCutin) return;
+    this.el.musouCutinImg.src = getHeroPortraitDataUrl(generalId || generalName);
+    this.el.musouCutinHero.textContent = `${generalName}・無雙亂舞`;
+    this.el.musouCutinArt.textContent = artName;
+    this.el.musouCutin.classList.remove('hidden');
+    const strip = this.el.musouCutin.firstElementChild;
+    if (strip) {
+      strip.style.animation = 'none';
+      void strip.offsetWidth;
+      strip.style.animation = '';
+    }
+    clearTimeout(this._cutinTimer);
+    this._cutinTimer = setTimeout(() => {
+      this.el.musouCutin.classList.add('hidden');
+    }, 1360);
+  }
+
+  playChapterCinematic(ch) {
+    if (!ch || !this.el.chapterCinematic) return Promise.resolve();
+    this.el.cinematicYear.textContent = ch.year;
+    this.el.cinematicTitle.textContent = ch.title;
+    this.el.cinematicSub.textContent = ch.subtitle;
+    this.el.chapterCinematic.classList.remove('hidden');
+    this.el.chapterCinematic.style.animation = 'none';
+    void this.el.chapterCinematic.offsetWidth;
+    this.el.chapterCinematic.style.animation = '';
+    audio.sfx('levelup');
+    return new Promise((resolve) => {
+      const done = () => {
+        this.el.chapterCinematic.classList.add('hidden');
+        this.el.chapterCinematic.removeEventListener('click', done);
+        clearTimeout(timer);
+        resolve();
+      };
+      this.el.chapterCinematic.addEventListener('click', done);
+      const timer = setTimeout(done, 2350);
+    });
   }
 
   advanceDialogue() {
@@ -919,6 +974,21 @@ export class UIManager {
 
   _renderTownHall(loc) {
     const ch = this.state.getCurrentChapterData();
+    const questHtml = SIDE_QUESTS.map((q) => {
+      const claimed = !!this.state.claimedQuests?.[q.id];
+      const ready = !claimed && q.check(this.state);
+      return `
+        <div class="card-box ${ready ? 'highlight' : ''}">
+          <div class="card-head">
+            <span>${q.title}</span>
+            ${claimed ? '<span class="tag-badge green">已領賞</span>' : ready ? '<span class="tag-badge">可領賞！</span>' : '<span class="tag-badge">進行中</span>'}
+          </div>
+          <div class="card-meta">${q.desc}<br/>賞賜：<strong style="color:#e1b860">${q.rewardLabel}</strong></div>
+          ${ready ? `<button class="btn-imperial btn-jade btn-sm" data-claim-quest="${q.id}">領取賞賜</button>` : ''}
+        </div>
+      `;
+    }).join('');
+
     this.el.modalBody.innerHTML = `
       <div class="npc-box">${loc.npcQuote}</div>
       <div class="card-box">
@@ -931,11 +1001,25 @@ export class UIManager {
           <button id="town-save-btn" class="btn-imperial btn-primary btn-sm">紀錄軍情（存檔）</button>
         </div>
       </div>
+      <div class="card-head"><span>太守府・支線懸賞榜</span></div>
+      <div class="grid-2">${questHtml}</div>
     `;
     document.getElementById('town-save-btn').addEventListener('click', () => {
       audio.sfx('click');
       this.state.save();
       this.showToast(`已於【${loc.name}】完成存檔！`);
+    });
+    this.el.modalBody.querySelectorAll('[data-claim-quest]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qid = btn.dataset.claimQuest;
+        if (this.state.claimSideQuest(qid)) {
+          audio.sfx('levelup');
+          this.state.save();
+          this.refreshTownHUD(loc);
+          this.showToast('★ 懸賞任務完成！已領取豐厚神兵與賞賜！');
+          this._renderTownHall(loc);
+        }
+      });
     });
   }
 
@@ -1094,17 +1178,25 @@ export class UIManager {
     const renderCard = (g, isActive) => {
       const w = WEAPONS[g.weaponId];
       const a = ARMORS[g.armorId];
+      const steed = getSteedInfo(g.id);
       const art = getMusouArt(g.id);
       const isTact = g.id === tactId;
+      const portraitUrl = getHeroPortraitDataUrl(g.id);
       return `
         <div class="card-box ${isActive ? 'highlight' : ''}">
-          <div class="card-head">
-            <span>${g.name} <small>（${g.title}）</small></span>
-            ${isTact ? '<span class="tag-badge green">現任軍師</span>' : isActive ? '<span class="tag-badge">出陣中</span>' : ''}
+          <div class="party-card-top">
+            <img class="party-portrait" src="${portraitUrl}" alt="${g.name}" />
+            <div style="flex:1;min-width:0">
+              <div class="card-head" style="margin-bottom:2px">
+                <span>${g.name}</span>
+                ${isTact ? '<span class="tag-badge green">現任軍師</span>' : isActive ? '<span class="tag-badge">出陣中</span>' : ''}
+              </div>
+              <div style="font-size:0.74rem;color:var(--text-muted)">${g.title}</div>
+            </div>
           </div>
           <div class="card-meta">
             兵力：<strong>${g.troops}/${g.maxTroops}</strong> ｜ 武:${g.str} 智:${this.state.getEffectiveInt(g)} 速:${g.spd}<br/>
-            武：${w ? w.name : '無'} ｜ 甲：${a ? a.name : '無'}<br/>
+            武：${w ? w.name : '無'} ｜ 甲：${a ? a.name : '無'} ｜ 騎：${steed ? steed.name : '步戰'}<br/>
             無雙奧義：<strong style="color:#facc15">${art.name}</strong>
           </div>
           <div class="card-actions">

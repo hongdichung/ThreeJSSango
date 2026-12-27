@@ -1291,3 +1291,160 @@ html, body {
     top: calc(64px + var(--safe-top));
   }
 }
+
+/* =========================================================================
+   HERO PORTRAITS, MUSOU CUT-IN & CHAPTER CINEMATIC OVERLAYS
+   ========================================================================= */
+.dialogue-body-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.dialogue-portrait {
+  width: 78px;
+  height: 78px;
+  border-radius: 7px;
+  border: 2px solid var(--accent-gold);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  flex-shrink: 0;
+  object-fit: cover;
+}
+
+.dialogue-content-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.party-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+
+.party-portrait {
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-gold);
+  flex-shrink: 0;
+}
+
+.musou-cutin {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.14), rgba(0, 0, 0, 0.42));
+}
+
+.musou-cutin-strip {
+  width: 100%;
+  max-width: 100vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 16px 24px;
+  background: linear-gradient(90deg, rgba(20, 12, 8, 0.1), rgba(145, 32, 24, 0.94) 22%, rgba(28, 18, 12, 0.96) 78%, rgba(20, 12, 8, 0.1));
+  border-top: 2px solid #facc15;
+  border-bottom: 2px solid #facc15;
+  box-shadow: 0 0 36px rgba(250, 204, 21, 0.45);
+  transform: skewY(-2.5deg);
+  animation: cutinSlide 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.musou-cutin-img {
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  border: 2px solid #fef08a;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.65);
+}
+
+.musou-cutin-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.musou-cutin-hero {
+  font-family: var(--font-serif);
+  font-size: 0.95rem;
+  letter-spacing: 0.2em;
+  color: #fef08a;
+}
+
+.musou-cutin-art {
+  font-family: var(--font-serif);
+  font-size: clamp(1.35rem, 5vw, 2.2rem);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fff9e6;
+  text-shadow: 0 2px 14px rgba(250, 204, 21, 0.8), 0 2px 4px #000;
+}
+
+@keyframes cutinSlide {
+  0% { opacity: 0; transform: translateX(-18%) skewY(-2.5deg) scale(0.95); }
+  16% { opacity: 1; transform: translateX(0) skewY(-2.5deg) scale(1); }
+  82% { opacity: 1; transform: translateX(0) skewY(-2.5deg) scale(1); }
+  100% { opacity: 0; transform: translateX(14%) skewY(-2.5deg) scale(1.03); }
+}
+
+.chapter-cinematic {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(24, 16, 12, 0.78), rgba(8, 6, 4, 0.95));
+  pointer-events: auto;
+  animation: chapterFade 2.4s ease forwards;
+}
+
+.cinematic-inner {
+  text-align: center;
+  padding: 28px 34px;
+  border-top: 1px solid rgba(226, 189, 114, 0.75);
+  border-bottom: 1px solid rgba(226, 189, 114, 0.75);
+  max-width: min(620px, 92vw);
+}
+
+.cinematic-year {
+  font-family: var(--font-serif);
+  font-size: 0.9rem;
+  letter-spacing: 0.25em;
+  color: var(--accent-gold);
+  margin-bottom: 8px;
+}
+
+.cinematic-title {
+  font-family: var(--font-serif);
+  font-size: clamp(1.85rem, 6.5vw, 2.85rem);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fff6e0;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
+  margin-bottom: 10px;
+}
+
+.cinematic-sub {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+}
+
+@keyframes chapterFade {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+

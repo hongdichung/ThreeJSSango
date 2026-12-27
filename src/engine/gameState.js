@@ -5,10 +5,66 @@ import { LOCATIONS, CHAPTERS } from '../data/worldData.js';
 
 const SAVE_KEY = 'threejssango_save_v1';
 
+export const SIDE_QUESTS = [
+  {
+    id: 'q_chest_1',
+    title: '城中尋寶記',
+    desc: '於 3D 城鎮巷弄中尋獲並開啟至少 1 個隱藏寶箱',
+    rewardLabel: '450 金 + 雌雄雙股劍（配發劉備）',
+    check: (st) => Object.keys(st.openedChests || {}).length >= 1,
+    grant: (st) => {
+      st.gold += 450;
+      if (st.roster.liubei) st.roster.liubei.weaponId = 'twin_swords';
+    },
+  },
+  {
+    id: 'q_battles_3',
+    title: '義軍初試啼聲',
+    desc: '在神州戰場上累積贏得 3 場勝利',
+    rewardLabel: '650 金 + 銀仙丹 ×3',
+    check: (st) => (st.battlesWon || 0) >= 3,
+    grant: (st) => {
+      st.gold += 650;
+      st.inventory.yinxian_dan = (st.inventory.yinxian_dan || 0) + 3;
+    },
+  },
+  {
+    id: 'q_hulao',
+    title: '虎牢關戰呂布',
+    desc: '攻克虎牢關，破除西涼鐵騎防線',
+    rewardLabel: '1200 金 + 青龍偃月刀（配發關羽）',
+    check: (st) => !!st.completedSteps?.ch2_hulaoguan,
+    grant: (st) => {
+      st.gold += 1200;
+      if (st.roster.guanyu) st.roster.guanyu.weaponId = 'green_dragon';
+    },
+  },
+  {
+    id: 'q_chibi',
+    title: '赤壁東風破曹',
+    desc: '於長江赤壁水寨大破曹操大軍',
+    rewardLabel: '2200 金 + 黃金龍鱗甲（配發劉備）',
+    check: (st) => !!st.completedSteps?.ch4_chibi,
+    grant: (st) => {
+      st.gold += 2200;
+      if (st.roster.liubei) st.roster.liubei.armorId = 'dragon_armor';
+    },
+  },
+  {
+    id: 'q_chengdu',
+    title: '五虎上將齊聚',
+    desc: '平定益州成都，收服西涼錦馬超',
+    rewardLabel: '3500 金 + 龍膽亮銀槍（配發趙雲）',
+    check: (st) => !!st.completedSteps?.ch6_chengdu,
+    grant: (st) => {
+      st.gold += 3500;
+      if (st.roster.zhaoyun) st.roster.zhaoyun.weaponId = 'dragon_spear';
+    },
+  },
+];
+
 /**
  * Core Game State Manager
- * Authentic 吞食天地 shared Army Level system:
- * When the army levels up, all recruited generals increase max 兵力 and SP scales up.
  */
 export class GameState {
   constructor() {
@@ -20,8 +76,9 @@ export class GameState {
     this.exp = 0;
     this.gold = 320;
     this.chapter = 1;
-    this.completedSteps = {}; // e.g. { 'ch1_guangzong': true, 'ch2_hulaoguan': true }
+    this.completedSteps = {};
     this.openedChests = {};
+    this.claimedQuests = {};
     this.unified = false;
 
     // City ownership map
@@ -288,6 +345,16 @@ export class GameState {
     return true;
   }
 
+  claimSideQuest(questId) {
+    if (!this.claimedQuests) this.claimedQuests = {};
+    if (this.claimedQuests[questId]) return false;
+    const q = SIDE_QUESTS.find((x) => x.id === questId);
+    if (!q || !q.check(this)) return false;
+    this.claimedQuests[questId] = true;
+    q.grant(this);
+    return true;
+  }
+
   // Save / Load to localStorage
   save() {
     try {
@@ -298,6 +365,7 @@ export class GameState {
         chapter: this.chapter,
         completedSteps: this.completedSteps,
         openedChests: this.openedChests,
+        claimedQuests: this.claimedQuests,
         unified: this.unified,
         cityOwners: this.cityOwners,
         roster: this.roster,
