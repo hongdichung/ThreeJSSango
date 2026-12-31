@@ -89,11 +89,56 @@ export const CONSUMABLES = {
     amount: 1,
     desc: '大地圖專用：全軍紮營，完全恢復兵力與謀略點',
   },
+  quanxiang_shu: {
+    id: 'quanxiang_shu',
+    name: '勸降詔書',
+    price: 680,
+    type: 'persuade',
+    amount: 1,
+    desc: '大漢皇叔親筆詔書：擊敗名將（呂布／張遼／夏侯惇／甘寧／陸遜／司馬懿）時自動消耗並 100% 招降入帳！',
+  },
+};
+
+/**
+ * 3D Battlefield Siege Engines (攻城重器) — Built in Town Blacksmiths, deployed on the 3D battlefield!
+ */
+export const SIEGE_ENGINES = {
+  pili_che: {
+    id: 'pili_che',
+    name: '霹靂投石車',
+    price: 450,
+    tier: 1,
+    vfx: 'fire',
+    power: 1.9,
+    stunChance: 0.35,
+    desc: '每戰可發射一次烈焰巨石轟炸全體敵軍，並有 35% 機率震懾敵將陷入混亂！',
+  },
+  zhuge_nu: {
+    id: 'zhuge_nu',
+    name: '諸葛元戎連弩',
+    price: 1200,
+    tier: 2,
+    vfx: 'slash_gold',
+    power: 2.45,
+    stunChance: 0,
+    desc: '十矢齊發的破甲神弩！對全體敵陣傾瀉密集金芒弩箭，無視部分防禦造成重創！',
+  },
+  muniu_liuma: {
+    id: 'muniu_liuma',
+    name: '神機木牛流馬',
+    price: 2200,
+    tier: 3,
+    vfx: 'heal',
+    power: 0.35,
+    spRestore: 18,
+    desc: '臥龍機關輜重神車：戰場啟動可立即補給全軍 35% 兵力、+18 SP 並提升全員無雙值 +30%！',
+  },
 };
 
 export function getShopInventoryForTier(tier) {
   const weapons = Object.values(WEAPONS).filter((w) => w.tier <= tier && w.tier >= Math.max(1, tier - 1));
   const armors = Object.values(ARMORS).filter((a) => a.tier <= tier && a.tier >= Math.max(1, tier - 1));
   const items = Object.values(CONSUMABLES);
-  return { weapons, armors, items };
+  const siege = Object.values(SIEGE_ENGINES).filter((s) => s.tier <= Math.max(1, tier));
+  return { weapons, armors, items, siege };
 }

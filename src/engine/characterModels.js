@@ -105,6 +105,49 @@ export const MUSOU_ARTS = {
     power: 2.85,
     vfx: 'thunder',
   },
+  lvbu: {
+    name: '鬼神無雙・方天滅世斬',
+    desc: '天下無雙的鬼神霸氣橫掃千軍，對全體敵陣造成毀天滅地斬擊！',
+    target: 'all_enemies',
+    power: 3.2,
+    vfx: 'fire',
+  },
+  xiahoudun: {
+    name: '拔矢啖睛・蒼狼烈破斬',
+    desc: '獨眼蒼狼狂猛突進，對單一敵將施展破山重斬！',
+    target: 'single_enemy',
+    power: 3.45,
+    vfx: 'musou_silver',
+  },
+  zhangliao: {
+    name: '威震逍遙・疾風破陣斬',
+    desc: '五子良將之首疾馳突襲，刀芒席捲全體敵軍！',
+    target: 'all_enemies',
+    power: 2.85,
+    vfx: 'musou_silver',
+  },
+  ganning: {
+    name: '百騎劫營・錦帆怒濤斬',
+    desc: '錦帆鈴響如怒濤狂瀾，連環猛斬橫掃全場！',
+    target: 'all_enemies',
+    power: 2.9,
+    vfx: 'water',
+  },
+  luxun: {
+    name: '夷陵火海・紅蓮焚天陣',
+    desc: '江東神策引動漫天紅蓮業火，焚盡全體敵軍！',
+    target: 'all_enemies',
+    power: 3.0,
+    vfx: 'fire',
+  },
+  simayi: {
+    name: '狼顧天下・奇門星落雷',
+    desc: '塚虎鬼才召喚暗夜雷霆與隕星轟擊全場並震懾敵心！',
+    target: 'all_enemies',
+    power: 3.05,
+    vfx: 'thunder',
+    confuseChance: 0.5,
+  },
 };
 
 export function getMusouArt(generalId) {

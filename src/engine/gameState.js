@@ -21,11 +21,25 @@ export const SIDE_QUESTS = [
     id: 'q_battles_3',
     title: '義軍初試啼聲',
     desc: '在神州戰場上累積贏得 3 場勝利',
-    rewardLabel: '650 金 + 銀仙丹 ×3',
+    rewardLabel: '650 金 + 勸降詔書 ×1 + 銀仙丹 ×2',
     check: (st) => (st.battlesWon || 0) >= 3,
     grant: (st) => {
       st.gold += 650;
-      st.inventory.yinxian_dan = (st.inventory.yinxian_dan || 0) + 3;
+      st.inventory.quanxiang_shu = (st.inventory.quanxiang_shu || 0) + 1;
+      st.inventory.yinxian_dan = (st.inventory.yinxian_dan || 0) + 2;
+    },
+  },
+  {
+    id: 'q_duel_1',
+    title: '陣前一騎討立威',
+    desc: '於首領戰中發起並贏得至少 1 次「一騎討（武將單挑）」',
+    rewardLabel: '800 金 + 霹靂投石車（自動部署攻城重器）',
+    check: (st) => (st.duelsWon || 0) >= 1,
+    grant: (st) => {
+      st.gold += 800;
+      st.ownedSiege = st.ownedSiege || {};
+      st.ownedSiege.pili_che = true;
+      if (!st.equippedSiegeId) st.equippedSiegeId = 'pili_che';
     },
   },
   {
@@ -79,6 +93,9 @@ export class GameState {
     this.completedSteps = {};
     this.openedChests = {};
     this.claimedQuests = {};
+    this.ownedSiege = {};
+    this.equippedSiegeId = null;
+    this.duelsWon = 0;
     this.unified = false;
 
     // City ownership map
@@ -112,7 +129,8 @@ export class GameState {
 
     // Player overworld position (Start right outside 涿郡城)
     const startCity = LOCATIONS.find((l) => l.id === 'zhuojun');
-    this.playerPos = { x: startCity.x, z: startCity.z + 2.2 };
+    this.playerPos = { x: startCity.x, z: startCity.z + 3.1 };
+    this.mapScaleVersion = 2;
     this.lastFriendlyCityId = 'zhuojun';
     this.stepCounter = 0;
     this.battlesWon = 0;
@@ -366,6 +384,9 @@ export class GameState {
         completedSteps: this.completedSteps,
         openedChests: this.openedChests,
         claimedQuests: this.claimedQuests,
+        ownedSiege: this.ownedSiege,
+        equippedSiegeId: this.equippedSiegeId,
+        duelsWon: this.duelsWon,
         unified: this.unified,
         cityOwners: this.cityOwners,
         roster: this.roster,
@@ -376,6 +397,7 @@ export class GameState {
         maxSp: this.maxSp,
         inventory: this.inventory,
         playerPos: this.playerPos,
+        mapScaleVersion: this.mapScaleVersion || 2,
         lastFriendlyCityId: this.lastFriendlyCityId,
         battlesWon: this.battlesWon,
       };
@@ -400,6 +422,15 @@ export class GameState {
       if (!raw) return false;
       const data = JSON.parse(raw);
       Object.assign(this, data);
+      if (!data.mapScaleVersion || data.mapScaleVersion < 2) {
+        const safeCity = LOCATIONS.find((l) => l.id === this.lastFriendlyCityId) || LOCATIONS[0];
+        if (this.playerPos) {
+          this.playerPos = { x: this.playerPos.x * 2.2, z: this.playerPos.z * 2.2 };
+        } else {
+          this.playerPos = { x: safeCity.x, z: safeCity.z + 3.1 };
+        }
+        this.mapScaleVersion = 2;
+      }
       return true;
     } catch {
       return false;

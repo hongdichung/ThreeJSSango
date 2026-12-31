@@ -10,13 +10,14 @@ import {
   isWalkable,
   getRandomEncounter,
 } from './data/worldData.js';
+import { PLAYABLE_GENERALS } from './data/generals.js';
 
 /**
  * Main Entry Point — 吞食天地：天下歸一 (Three.js 三國無雙風 3D RPG)
  * Supports:
- * - 3D Ancient China Overworld Exploration
- * - 3D Explorable Ancient Chinese Towns (Inn, Blacksmith, Apothecary, Barracks, Governor's Hall, NPCs, Chests)
- * - 3D Dynasty Warriors-style Tactical & Musou Battle Arena
+ * - Expanded 132×108 3D Ancient China Overworld Exploration + Camera Zoom + Grand World Map
+ * - 3D Explorable Ancient Chinese Towns (Inn, Blacksmith/Siege Workshop, Apothecary, Barracks, Hall, Chests)
+ * - 3D Dynasty Warriors-style Tactical, Musou, 1v1 Duel (一騎討), Siege Engine & Rival Recruitment Arena
  * - Desktop Keyboard/Mouse + Mobile Virtual Analog Touch Joystick
  */
 const canvas = document.getElementById('game-canvas');
@@ -84,16 +85,22 @@ const battle = new BattleEngine(state, scene3d, {
   onLog: (msg) => ui.setBattleLog(msg),
   onPopup: (uid, text, cls) => ui.spawnBattlePopup(uid, text, cls),
   onMusouCutIn: (gid, gname, artName) => ui.showMusouCutIn(gid, gname, artName),
+  onDuelUpdate: (duel) => ui.updateDuelHUD(duel),
   onUpdateUI: () => ui.refreshBattleHUD(),
   onBattleEnd: (result) => {
+    ui.updateDuelHUD(null);
     ui.showOverworldHUD();
     if (!result.victory && !result.retreated) {
       const safeCity = LOCATIONS.find((l) => l.id === state.lastFriendlyCityId) || LOCATIONS[0];
       state.playerPos.x = safeCity.x;
-      state.playerPos.z = safeCity.z + 2.2;
+      state.playerPos.z = safeCity.z + 3.1;
       scene3d.syncOverworldParty(state.getActiveParty(), state.playerPos);
       scene3d.snapOverworldCamera(state.playerPos);
       ui.showToast(`撤回【${safeCity.name}】休整，兵力已重整完畢！`);
+    } else if (result.recruitedId && PLAYABLE_GENERALS[result.recruitedId]) {
+      const rec = PLAYABLE_GENERALS[result.recruitedId];
+      const via = result.usedScroll ? '憑【勸降詔書】' : '感佩主公仁義與武勇';
+      ui.showToast(`★ ${via}，名將【${rec.name}】正式歸降入帳！（可於編所調遣）`);
     }
     audio.playBGM('overworld');
     if (pendingBattleResolve) {
@@ -152,11 +159,17 @@ const ui = new UIManager(state, scene3d, battle, {
     clickTarget = null;
     if (scene3d.mode === 'town') scene3d.exitTown();
     state.playerPos.x = loc.x;
-    state.playerPos.z = loc.z + 2.2;
+    state.playerPos.z = loc.z + 3.1;
     scene3d.syncOverworldParty(state.getActiveParty(), state.playerPos);
     scene3d.snapOverworldCamera(state.playerPos);
     ui.showOverworldHUD();
     ui.showToast(`施展神行縮地，抵達【${loc.name}】！`);
+  },
+  onWorldMapNavigate: (loc) => {
+    if (scene3d.mode === 'town') leave3DTown();
+    clickTarget = { x: loc.x, z: loc.z + 2.4 };
+    scene3d.showClickIndicator(loc.x, loc.z + 2.4);
+    ui.showToast(`全軍開拔，朝【${loc.name}】行軍進發！`);
   },
   onPartyChanged: () => {
     scene3d.syncOverworldParty(state.getActiveParty(), state.playerPos);
@@ -198,7 +211,7 @@ function leave3DTown() {
   scene3d.exitTown();
   if (loc) {
     state.playerPos.x = loc.x;
-    state.playerPos.z = loc.z + 2.35;
+    state.playerPos.z = loc.z + 3.1;
   }
   scene3d.syncOverworldParty(state.getActiveParty(), state.playerPos);
   scene3d.snapOverworldCamera(state.playerPos);
@@ -410,6 +423,17 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 
+// Mouse wheel smooth camera zoom on Overworld!
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (scene3d.mode !== 'overworld' || ui.isOverlayBlockingMovement()) return;
+    e.preventDefault();
+    scene3d.adjustOverworldZoom(e.deltaY > 0 ? 0.14 : -0.14);
+  },
+  { passive: false }
+);
+
 // =========================================================================
 // MAIN GAME LOOP
 // =========================================================================
@@ -434,7 +458,7 @@ function getDirectionalInput(currentPos) {
     const toX = clickTarget.x - currentPos.x;
     const toZ = clickTarget.z - currentPos.z;
     const dist = Math.hypot(toX, toZ);
-    if (dist > 0.35) {
+    if (dist > 0.45) {
       dx = toX / dist;
       dz = toZ / dist;
     } else {
@@ -450,9 +474,9 @@ function gameLoop(now) {
   lastTime = now;
 
   if (ui.isTitleOpen()) {
-    const t = now * 0.00025;
-    const focus = { x: 4 + Math.sin(t) * 6, z: -2 + Math.cos(t) * 4 };
-    scene3d.overworldCamera.position.set(focus.x, 16, focus.z + 15);
+    const t = now * 0.00022;
+    const focus = { x: 8 + Math.sin(t) * 18, z: -4 + Math.cos(t) * 12 };
+    scene3d.overworldCamera.position.set(focus.x, 24, focus.z + 22);
     scene3d.overworldCamera.lookAt(focus.x, 0, focus.z);
     scene3d.render();
     return;
@@ -469,7 +493,7 @@ function gameLoop(now) {
         const len = Math.hypot(dx, dz);
         const ndx = dx / len;
         const ndz = dz / len;
-        const speed = 7.4;
+        const speed = 11.4;
         const nextX = state.playerPos.x + ndx * speed * dt;
         const nextZ = state.playerPos.z + ndz * speed * dt;
 
@@ -494,9 +518,9 @@ function gameLoop(now) {
         const nearLoc = findNearbyLocation(state.playerPos.x, state.playerPos.z);
         ui.updateNearbyLocation(nearLoc);
 
-        if (!nearLoc && !state.unified && state.stepCounter > 16.5) {
+        if (!nearLoc && !state.unified && state.stepCounter > 28.5) {
           state.stepCounter = 0;
-          if (Math.random() < 0.62) {
+          if (Math.random() < 0.58) {
             clickTarget = null;
             const enc = getRandomEncounter(state.playerPos.x, state.playerPos.z, state.chapter);
             runBattlePromise({ ...enc, isBoss: false });
@@ -546,7 +570,7 @@ function gameLoop(now) {
 
 function findNearbyLocation(x, z) {
   let closest = null;
-  let bestDist = 2.65;
+  let bestDist = 3.85;
   for (const loc of LOCATIONS) {
     const d = Math.hypot(x - loc.x, z - loc.z);
     if (d < bestDist) {

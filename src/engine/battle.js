@@ -1,6 +1,6 @@
-import { ENEMY_TEMPLATES } from '../data/generals.js';
+import { ENEMY_TEMPLATES, PLAYABLE_GENERALS, RECRUITABLE_BOSS_MAP } from '../data/generals.js';
 import { STRATAGEMS } from '../data/skills.js';
-import { CONSUMABLES } from '../data/items.js';
+import { CONSUMABLES, SIEGE_ENGINES } from '../data/items.js';
 import { getMusouArt } from './characterModels.js';
 import { audio } from './audio.js';
 
@@ -8,9 +8,10 @@ import { audio } from './audio.js';
  * 吞食天地 × 三國無雙 Turn-Based Tactical Battle Engine
  * - Troop-scaled physical attacks (兵力越高攻擊越強)
  * - Dynasty Warriors Musou Rage Gauge (0–100%) & Signature 無雙奧義
- * - Formations (散開/鶴翼/魚鱗/白馬連擊/八卦陣)
- * - Stratagems + Terrain Synergy
- * - Auto-Battle (總攻擊) mode
+ * - 3D 一騎討 (1v1 Heroic Duel with 3-stance clash & Finisher)
+ * - 3D Siege Engine Battlefield Strikes (霹靂投石車 / 諸葛元戎連弩 / 神機木牛流馬)
+ * - Classic 吞食天地 Post-Battle Rival General Persuasion & Recruitment (名將招降)
+ * - Formations, Stratagems + Terrain Synergy, Auto-Battle
  */
 
 function wait(ms) {
@@ -32,6 +33,10 @@ export class BattleEngine {
     this.currentSelectingIdx = 0;
     this.autoAttack = false;
     this.partyShieldTurns = 0;
+    this.siegeUsed = false;
+    this.duelUsed = false;
+    this.activeDuel = null;
+    this._duelResolving = false;
     this.phase = 'idle';
   }
 
@@ -42,6 +47,10 @@ export class BattleEngine {
     this.title = title;
     this.autoAttack = false;
     this.partyShieldTurns = 0;
+    this.siegeUsed = false;
+    this.duelUsed = false;
+    this.activeDuel = null;
+    this._duelResolving = false;
     this.phase = 'selecting';
 
     this.playerUnits = this.state.getActiveParty().map((g, idx) => ({
@@ -89,13 +98,17 @@ export class BattleEngine {
       };
     });
 
-    this.scene3d.setupBattleArena(env, this.playerUnits, this.enemyUnits);
+    this.scene3d.setupBattleArena(env, this.playerUnits, this.enemyUnits, this.state.equippedSiegeId);
     this.playerUnits.forEach((u) => {
       if (u.troops <= 0) this.scene3d.markUnitDefeated(u.uid, true);
     });
+    if (this.cb.onDuelUpdate) this.cb.onDuelUpdate(null);
 
     audio.playBGM(isBoss ? 'boss' : 'battle');
-    this.cb.onLog(`【${title}】開戰！集滿無雙值可釋放三國無雙奧義！`);
+    const siegeNote = this.state.equippedSiegeId && SIEGE_ENGINES[this.state.equippedSiegeId]
+      ? `（【${SIEGE_ENGINES[this.state.equippedSiegeId].name}】已部署就緒！）`
+      : '';
+    this.cb.onLog(`【${title}】開戰！集滿無雙值可釋放奧義，亦可發起「一騎討」單挑！${siegeNote}`);
     this._startCommandPhase();
   }
 
@@ -158,6 +171,237 @@ export class BattleEngine {
     if (this.autoAttack && this.phase === 'selecting') {
       this._queueAutoAttackCommands();
     } else {
+      this.cb.onUpdateUI();
+    }
+  }
+
+  canUseSiege() {
+    return (
+      this.active &&
+      this.phase === 'selecting' &&
+      !this.autoAttack &&
+      !this.siegeUsed &&
+      !!this.state.equippedSiegeId &&
+      !!SIEGE_ENGINES[this.state.equippedSiegeId]
+    );
+  }
+
+  async triggerSiegeStrike() {
+    if (!this.canUseSiege()) return;
+    const siegeId = this.state.equippedSiegeId;
+    const siege = SIEGE_ENGINES[siegeId];
+    this.siegeUsed = true;
+    this.phase = 'executing';
+    this.cb.onUpdateUI();
+
+    this.cb.onLog(`★【攻城重器】啟動【${siege.name}】轟擊全軍戰場！`);
+    this.scene3d.playSiegeStrikeAnim(siegeId);
+    audio.sfx(siegeId === 'muniu_liuma' ? 'heal' : 'crit');
+    await wait(580);
+
+    if (siegeId === 'muniu_liuma') {
+      for (const ally of this.playerUnits.filter((u) => u.troops > 0)) {
+        const heal = Math.floor(ally.maxTroops * siege.power);
+        ally.troops = Math.min(ally.maxTroops, ally.troops + heal);
+        ally.musou = Math.min(100, (ally.musou || 0) + 30);
+        this.scene3d.playHitAnim(ally.uid, 'heal');
+        this.cb.onPopup(ally.uid, `+${heal} / 無雙+30%`, 'heal');
+      }
+      this.state.sp = Math.min(this.state.maxSp, this.state.sp + (siege.spRestore || 18));
+      this.cb.onLog(`【神機木牛流馬】運糧馳援！全軍兵力大增、SP +${siege.spRestore || 18}、無雙值暴漲！`);
+    } else {
+      const livingEnemies = this.enemyUnits.filter((e) => e.troops > 0);
+      for (const t of livingEnemies) {
+        const base = siegeId === 'zhuge_nu'
+          ? (this.state.level * 34 + 180) * siege.power - t.def * 0.15
+          : (this.state.level * 28 + 140) * siege.power - t.def * 0.35;
+        const dmg = Math.max(85, Math.floor(base * (0.94 + Math.random() * 0.14)));
+        t.troops = Math.max(0, t.troops - dmg);
+        if (t.troops <= 0) this.scene3d.markUnitDefeated(t.uid, true);
+        if (siege.stunChance && t.troops > 0 && Math.random() < siege.stunChance) {
+          t.confused = 2;
+        }
+        this.scene3d.playHitAnim(t.uid, siege.vfx);
+        this.cb.onPopup(t.uid, `重器 -${dmg}`, 'crit');
+      }
+      this.cb.onLog(`【${siege.name}】火力覆蓋敵陣，敵軍陣腳大亂！`);
+    }
+
+    this._syncTroopsBack();
+    this.cb.onUpdateUI();
+    await wait(520);
+
+    if (!this._checkEnded()) {
+      this.phase = 'selecting';
+      const cur = this.playerUnits[this.currentSelectingIdx];
+      if (cur) this.scene3d.highlightBattleUnit(cur.uid);
+      this.cb.onUpdateUI();
+    }
+  }
+
+  _findDuelTarget() {
+    const living = this.enemyUnits.filter((e) => e.troops > 0);
+    if (living.length === 0) return null;
+    const boss = living.find((e) => e.isBoss);
+    if (boss) return boss;
+    return [...living].sort((a, b) => b.str - a.str)[0];
+  }
+
+  canStartDuel() {
+    return (
+      this.active &&
+      this.phase === 'selecting' &&
+      !this.autoAttack &&
+      !this.duelUsed &&
+      !!this.getSelectingUnit() &&
+      !!this._findDuelTarget()
+    );
+  }
+
+  startDuel() {
+    if (!this.canStartDuel()) return;
+    const player = this.getSelectingUnit();
+    const enemy = this._findDuelTarget();
+    if (!player || !enemy) return;
+
+    this.duelUsed = true;
+    this.phase = 'duel';
+    this._duelResolving = false;
+    this.activeDuel = {
+      player,
+      enemy,
+      round: 1,
+      maxRounds: 3,
+      pMomentum: 40,
+      pDmgDealt: 0,
+      eDmgDealt: 0,
+      lastMsg: `${player.name} 拍馬殺入戰圈，向【${enemy.name}】發起一騎討！請選招式（猛攻克破防・破防克架招・架招克猛攻）`,
+      finished: false,
+    };
+
+    audio.sfx('encounter');
+    this.scene3d.enterDuelMode(player.uid, enemy.uid);
+    this.cb.onLog(`★【一騎討】${player.name} 與 ${enemy.name} 展開陣前單挑！`);
+    this.cb.onUpdateUI();
+    if (this.cb.onDuelUpdate) this.cb.onDuelUpdate(this.activeDuel);
+  }
+
+  async resolveDuelRound(stance) {
+    if (this.phase !== 'duel' || !this.activeDuel || this._duelResolving) return;
+    const d = this.activeDuel;
+    if (stance === 'finisher' && d.pMomentum < 100) return;
+
+    this._duelResolving = true;
+    const p = d.player;
+    const e = d.enemy;
+
+    const stanceLabel = { heavy: '猛攻', break: '破防', parry: '架招', finisher: '無雙一閃' };
+    const aiPool = ['heavy', 'break', 'parry'];
+    const eStance = aiPool[Math.floor(Math.random() * aiPool.length)];
+
+    let outcome = 'tie';
+    if (stance === 'finisher') {
+      outcome = 'finisher';
+    } else if (
+      (stance === 'heavy' && eStance === 'break') ||
+      (stance === 'break' && eStance === 'parry') ||
+      (stance === 'parry' && eStance === 'heavy')
+    ) {
+      outcome = 'player_win';
+    } else if (stance !== eStance) {
+      outcome = 'enemy_win';
+    }
+
+    this.scene3d.playDuelClashAnim(p.uid, e.uid, outcome);
+    audio.sfx(outcome === 'finisher' || outcome === 'player_win' ? 'crit' : 'hit');
+    await wait(340);
+
+    const pBase = Math.max(45, Math.floor(p.atk * 1.45 + p.str * 1.15 - e.def * 0.3));
+    const eBase = Math.max(30, Math.floor(e.atk * 1.05 + e.str * 0.75 - p.def * 0.45));
+
+    if (outcome === 'finisher') {
+      const dmg = Math.floor(pBase * 2.55);
+      e.troops = Math.max(0, e.troops - dmg);
+      d.pDmgDealt += dmg;
+      d.pMomentum = 0;
+      this.scene3d.playHitAnim(e.uid, 'slash_gold');
+      this.cb.onPopup(e.uid, `一閃 -${dmg}`, 'crit');
+      d.lastMsg = `★【無雙一閃】${p.name} 斬破 ${e.name} 陣勢，重創 ${dmg} 兵力！`;
+    } else if (outcome === 'player_win') {
+      const dmg = Math.floor(pBase * 1.48);
+      e.troops = Math.max(0, e.troops - dmg);
+      d.pDmgDealt += dmg;
+      d.pMomentum = Math.min(100, d.pMomentum + 45);
+      this.scene3d.playHitAnim(e.uid, 'slash_gold');
+      this.cb.onPopup(e.uid, `破招 -${dmg}`, 'crit');
+      d.lastMsg = `${p.name}「${stanceLabel[stance]}」克制 ${e.name}「${stanceLabel[eStance]}」！重創 ${dmg} 兵力！`;
+    } else if (outcome === 'tie') {
+      const pd = Math.floor(pBase * 0.78);
+      const ed = Math.floor(eBase * 0.55);
+      e.troops = Math.max(0, e.troops - pd);
+      p.troops = Math.max(1, p.troops - ed);
+      d.pDmgDealt += pd;
+      d.eDmgDealt += ed;
+      d.pMomentum = Math.min(100, d.pMomentum + 30);
+      this.scene3d.playHitAnim(e.uid, 'slash');
+      this.cb.onPopup(e.uid, `-${pd}`, 'dmg');
+      this.cb.onPopup(p.uid, `-${ed}`, 'dmg');
+      d.lastMsg = `雙方皆出「${stanceLabel[stance]}」兵器相交火星四濺！（敵 -${pd} ／ 我 -${ed}）`;
+    } else {
+      const pd = Math.floor(pBase * 0.35);
+      const ed = Math.floor(eBase * 1.05);
+      e.troops = Math.max(0, e.troops - pd);
+      p.troops = Math.max(0, p.troops - ed);
+      d.pDmgDealt += pd;
+      d.eDmgDealt += ed;
+      d.pMomentum = Math.min(100, d.pMomentum + 25);
+      this.scene3d.playHitAnim(p.uid, 'slash');
+      this.cb.onPopup(p.uid, `被破招 -${ed}`, 'crit');
+      d.lastMsg = `${e.name}「${stanceLabel[eStance]}」反制了我方「${stanceLabel[stance]}」！（我 -${ed} ／ 敵 -${pd}）`;
+    }
+
+    if (e.troops <= 0) this.scene3d.markUnitDefeated(e.uid, true);
+    if (p.troops <= 0) this.scene3d.markUnitDefeated(p.uid, true);
+    this._syncTroopsBack();
+
+    const duelOver = e.troops <= 0 || p.troops <= 0 || d.round >= d.maxRounds || stance === 'finisher';
+    if (duelOver) {
+      d.finished = true;
+      const playerWon = e.troops <= 0 || (p.troops > 0 && d.pDmgDealt >= d.eDmgDealt);
+      if (playerWon) {
+        this.state.duelsWon = (this.state.duelsWon || 0) + 1;
+        for (const ally of this.playerUnits.filter((u) => u.troops > 0)) {
+          ally.musou = Math.min(100, (ally.musou || 0) + 32);
+        }
+        d.lastMsg += ` ★ 單挑大勝！全軍士氣暴漲，全員無雙值 +32%！`;
+        this.cb.onLog(`★【一騎討大勝】${p.name} 陣前立威，全軍無雙鬥氣大幅提升！`);
+        audio.sfx('levelup');
+      } else {
+        d.lastMsg += ` 單挑收兵！雙方各回本陣續戰！`;
+        this.cb.onLog(`一騎討結束，兩軍重整陣列繼續激戰！`);
+      }
+      if (this.cb.onDuelUpdate) this.cb.onDuelUpdate(d);
+      this.cb.onUpdateUI();
+      await wait(1150);
+
+      this.scene3d.exitDuelMode();
+      this.activeDuel = null;
+      this._duelResolving = false;
+      if (this.cb.onDuelUpdate) this.cb.onDuelUpdate(null);
+
+      if (!this._checkEnded()) {
+        this.phase = 'selecting';
+        if (this.playerUnits[this.currentSelectingIdx]?.troops <= 0) {
+          this.currentSelectingIdx = this._findNextLivingPlayerIndex(0);
+        }
+        const cur = this.playerUnits[this.currentSelectingIdx];
+        if (cur) this.scene3d.highlightBattleUnit(cur.uid);
+        this.cb.onUpdateUI();
+      }
+    } else {
+      d.round++;
+      this._duelResolving = false;
+      if (this.cb.onDuelUpdate) this.cb.onDuelUpdate(d);
       this.cb.onUpdateUI();
     }
   }
@@ -567,12 +811,37 @@ export class BattleEngine {
       audio.playBGM('victory');
       if (res.leveledUp) audio.sfx('levelup');
 
+      // 吞食天地經典：名將招降判定 (勸降詔書 100% 招降；一騎討立威 78%；常規 48%)
+      let recruitedId = null;
+      let usedScroll = false;
+      for (const e of this.enemyUnits) {
+        const playableId = RECRUITABLE_BOSS_MAP[e.id];
+        if (playableId && !this.state.roster[playableId] && PLAYABLE_GENERALS[playableId]) {
+          const hasScroll = (this.state.inventory.quanxiang_shu || 0) > 0;
+          const chance = hasScroll ? 1.0 : this.duelUsed ? 0.78 : 0.48;
+          if (Math.random() < chance) {
+            if (hasScroll) {
+              this.state.inventory.quanxiang_shu--;
+              usedScroll = true;
+            }
+            this.state.recruitGeneral(playableId, false);
+            recruitedId = playableId;
+            audio.sfx('levelup');
+            break;
+          }
+        }
+      }
+
+      const recruitMsg = recruitedId
+        ? ` ★ 名將【${PLAYABLE_GENERALS[recruitedId].name}】感佩仁義，歸降加入編所！`
+        : '';
       this.cb.onLog(
         `大獲全勝！獲得經驗值 ${totalExp}、軍餉 ${totalGold} 金！` +
-          (res.leveledUp ? ` ★ 全軍晉升至 Lv.${res.newLevel}！兵力上限大幅提升！` : '')
+          (res.leveledUp ? ` ★ 全軍晉升至 Lv.${res.newLevel}！` : '') +
+          recruitMsg
       );
       this.cb.onUpdateUI();
-      await wait(1350);
+      await wait(recruitedId ? 1750 : 1350);
 
       this.active = false;
       this.scene3d.returnToOverworld();
@@ -582,6 +851,8 @@ export class BattleEngine {
         gold: totalGold,
         leveledUp: res.leveledUp,
         newLevel: res.newLevel,
+        recruitedId,
+        usedScroll,
       });
     } else {
       this.cb.onLog('我軍兵力耗盡，暫且撤回後方城池重整旗鼓……');

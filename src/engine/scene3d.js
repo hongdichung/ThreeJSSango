@@ -9,6 +9,7 @@ import {
   FACTION_COLORS,
   MAP_BOUNDS,
   getTerrainAt,
+  getRoadRiverBridges,
 } from '../data/worldData.js';
 import { createHeroicGeneralMesh, animateHeroCloth, isCavalryGeneral } from './characterModels.js';
 import { Town3DBuilder } from './townScene.js';
@@ -151,7 +152,7 @@ export class Scene3DEngine {
     this.overworldScene = new THREE.Scene();
     this.overworldScene.environment = this.envTexture;
     this.overworldScene.environmentIntensity = 0.65;
-    this.overworldCamera = new THREE.PerspectiveCamera(44, aspect, 0.5, 280);
+    this.overworldCamera = new THREE.PerspectiveCamera(44, aspect, 0.5, 420);
 
     this.townScene = new THREE.Scene();
     this.townScene.environment = this.envTexture;
@@ -211,6 +212,8 @@ export class Scene3DEngine {
     this.clickRing = null;
     this.questBeacon = null;
     this.cameraShake = 0;
+    this.overworldZoom = 1.0;
+    this.overworldSun = null;
     this.musouZoomTimer = 0;
     this.musouFocusPos = new THREE.Vector3(0, 1.2, 0);
     this.battleBaseCamPos = new THREE.Vector3(0, 3.8, 10.6);
@@ -231,6 +234,15 @@ export class Scene3DEngine {
     window.addEventListener('resize', () => this.onResize());
   }
 
+  setOverworldZoom(zoom) {
+    this.overworldZoom = THREE.MathUtils.clamp(zoom, 0.72, 2.25);
+    return this.overworldZoom;
+  }
+
+  adjustOverworldZoom(delta) {
+    return this.setOverworldZoom(this.overworldZoom + delta);
+  }
+
   onResize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -248,36 +260,39 @@ export class Scene3DEngine {
   }
 
   // =========================================================================
-  // 1. AAA OVERWORLD 3D MAP OF ANCIENT CHINA
+  // 1. AAA OVERWORLD 3D MAP OF ANCIENT CHINA (EXPANDED 132×108)
   // =========================================================================
   _initOverworld() {
     const scene = this.overworldScene;
     this.overworldSky = createAtmosphericSkyDome('day');
+    this.overworldSky.scale.setScalar(2.1);
     scene.add(this.overworldSky);
-    scene.fog = new THREE.FogExp2(0xc4d8de, 0.0095);
+    scene.fog = new THREE.FogExp2(0xc4d8de, 0.0052);
 
     const hemi = new THREE.HemisphereLight(0xfff4dc, 0x3b593c, 0.85);
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xffeed0, 1.65);
-    sun.position.set(24, 38, 18);
+    sun.position.set(28, 44, 22);
     sun.castShadow = true;
     sun.shadow.mapSize.width = this.shadowRes;
     sun.shadow.mapSize.height = this.shadowRes;
     sun.shadow.normalBias = 0.02;
     sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 120;
-    const d = 40;
+    sun.shadow.camera.far = 160;
+    const d = 42;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
     sun.shadow.bias = -0.0007;
     scene.add(sun);
+    scene.add(sun.target);
+    this.overworldSun = sun;
 
-    const width = MAP_BOUNDS.maxX - MAP_BOUNDS.minX + 16;
-    const depth = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 16;
-    const geo = new THREE.PlaneGeometry(width, depth, 160, 132);
+    const width = MAP_BOUNDS.maxX - MAP_BOUNDS.minX + 36;
+    const depth = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ + 36;
+    const geo = new THREE.PlaneGeometry(width, depth, 210, 172);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
@@ -298,25 +313,24 @@ export class Scene3DEngine {
       let col = cPlain;
 
       if (t === 'water') {
-        y = -1.0;
+        y = -1.15;
         col = cOcean;
       } else if (t === 'river') {
-        y = -0.62;
+        y = -0.72;
         col = cRiverBed;
       } else if (t === 'road') {
         y = 0.08;
         col = cRoad;
       } else if (t === 'forest') {
-        y = 0.16 + Math.sin(x * 0.6) * Math.cos(z * 0.6) * 0.08;
+        y = 0.16 + Math.sin(x * 0.35) * Math.cos(z * 0.35) * 0.1;
         col = cForest;
       } else if (t === 'mountain') {
-        // Multi-octave craggy ridge elevation
-        const ridge = Math.abs(Math.sin(x * 0.65) * Math.cos(z * 0.65)) + Math.abs(Math.sin(x * 1.4 + z * 1.1)) * 0.35;
-        y = 0.9 + ridge * 1.15;
+        const ridge = Math.abs(Math.sin(x * 0.35) * Math.cos(z * 0.35)) + Math.abs(Math.sin(x * 0.8 + z * 0.65)) * 0.4;
+        y = 1.05 + ridge * 1.45;
         col = cMountain;
       } else {
-        y = 0.1 + Math.sin(x * 0.4 + z * 0.3) * 0.08;
-        col = ((Math.floor(x) + Math.floor(z)) & 1) ? cPlain : cPlainVar;
+        y = 0.1 + Math.sin(x * 0.22 + z * 0.18) * 0.09;
+        col = ((Math.floor(x * 0.6) + Math.floor(z * 0.6)) & 1) ? cPlain : cPlainVar;
       }
 
       pos.setY(i, y);
@@ -326,7 +340,7 @@ export class Scene3DEngine {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const terrainBump = getTerrainDetailTexture(22);
+    const terrainBump = getTerrainDetailTexture(42);
     const terrain = new THREE.Mesh(
       geo,
       new THREE.MeshStandardMaterial({
@@ -342,14 +356,14 @@ export class Scene3DEngine {
     this.overworldGround = terrain;
 
     // === GLSL SHIMMERING REFLECTIVE WATER (Yellow River, Yangtze, Sea) ===
-    const waterGeo = new THREE.PlaneGeometry(width + 30, depth + 30, 48, 48);
+    const waterGeo = new THREE.PlaneGeometry(width + 80, depth + 80, 64, 64);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterMat = createAnimatedWaterMaterial(0x164a63, 0x2f8dab, 0xfff0cc);
     const waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
     waterMesh.position.y = -0.22;
     scene.add(waterMesh);
 
-    // Drifting High-Altitude Translucent Clouds over Ancient China
+    // Drifting High-Altitude Translucent Clouds over Expanded Ancient China
     const cloudMat = new THREE.MeshStandardMaterial({
       color: 0xfff9ee,
       roughness: 1,
@@ -358,52 +372,87 @@ export class Scene3DEngine {
       depthWrite: false,
     });
     this.cloudMat = cloudMat;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 28; i++) {
       const cg = new THREE.Group();
       for (let j = 0; j < 3; j++) {
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.8 + (j % 2) * 0.7, 1), cloudMat);
-        puff.scale.set(1.5, 0.45, 1.0);
-        puff.position.set((j - 1) * 1.8, (j % 2) * 0.25, (j % 2 - 0.5) * 0.6);
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(2.4 + (j % 2) * 0.9, 1), cloudMat);
+        puff.scale.set(1.6, 0.45, 1.0);
+        puff.position.set((j - 1) * 2.4, (j % 2) * 0.3, (j % 2 - 0.5) * 0.8);
         cg.add(puff);
       }
-      cg.position.set((Math.random() - 0.5) * 62, 9.5 + Math.random() * 2, (Math.random() - 0.5) * 48);
+      cg.position.set((Math.random() - 0.5) * 140, 14.5 + Math.random() * 3.5, (Math.random() - 0.5) * 112);
       scene.add(cg);
-      this.clouds.push({ group: cg, speed: 0.28 + Math.random() * 0.3 });
+      this.clouds.push({ group: cg, speed: 0.35 + Math.random() * 0.38 });
     }
 
     this._populateOverworldProps();
+    this._buildRoadBridges();
     this._buildLocations();
 
     // Golden Quest Target Beacon (Blooms softly!)
     const beaconGroup = new THREE.Group();
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 1.0, 8.2, 16, 1, true),
+      new THREE.CylinderGeometry(0.4, 1.35, 11.5, 16, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xffd54f,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.34,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
-    beam.position.y = 4.1;
+    beam.position.y = 5.75;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.15, 1.5, 28),
+      new THREE.RingGeometry(1.5, 1.95, 28),
       new THREE.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.2;
+    ring.position.y = 0.22;
     beaconGroup.add(beam, ring);
     scene.add(beaconGroup);
     this.questBeacon = beaconGroup;
 
     this.clickRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.28, 0.48, 24),
+      new THREE.RingGeometry(0.35, 0.62, 24),
       new THREE.MeshBasicMaterial({ color: 0xfff08a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })
     );
     this.clickRing.rotation.x = -Math.PI / 2;
-    this.clickRing.position.y = 0.18;
+    this.clickRing.position.y = 0.2;
     scene.add(this.clickRing);
+  }
+
+  _buildRoadBridges() {
+    const scene = this.overworldScene;
+    const bridges = getRoadRiverBridges();
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xc9beab, roughness: 0.85 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x8f2822, roughness: 0.65 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6bc55, roughness: 0.25, metalness: 0.8 });
+
+    for (const br of bridges) {
+      const g = new THREE.Group();
+      g.position.set(br.x, 0.12, br.z);
+      g.rotation.y = br.angle;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.32, 6.2), stoneMat);
+      deck.position.y = 0.14;
+      deck.receiveShadow = true;
+      deck.castShadow = true;
+      g.add(deck);
+
+      for (const sx of [-1.22, 1.22]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 6.0), railMat);
+        rail.position.set(sx, 0.46, 0);
+        g.add(rail);
+        for (const sz of [-2.8, 0, 2.8]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.68, 6), stoneMat);
+          post.position.set(sx, 0.56, sz);
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), goldMat);
+          cap.position.set(sx, 0.94, sz);
+          g.add(post, cap);
+        }
+      }
+      scene.add(g);
+    }
   }
 
   _populateOverworldProps() {
@@ -411,15 +460,15 @@ export class Scene3DEngine {
     const treePositions = [];
     const mountainPositions = [];
 
-    for (let x = MAP_BOUNDS.minX + 1; x <= MAP_BOUNDS.maxX - 1; x += 1.65) {
-      for (let z = MAP_BOUNDS.minZ + 1; z <= MAP_BOUNDS.maxZ - 1; z += 1.65) {
-        const jx = x + Math.sin(x * 12.98 + z * 78.23) * 0.45;
-        const jz = z + Math.cos(x * 39.42 + z * 11.17) * 0.45;
+    for (let x = MAP_BOUNDS.minX + 2; x <= MAP_BOUNDS.maxX - 2; x += 2.55) {
+      for (let z = MAP_BOUNDS.minZ + 2; z <= MAP_BOUNDS.maxZ - 2; z += 2.55) {
+        const jx = x + Math.sin(x * 12.98 + z * 78.23) * 0.72;
+        const jz = z + Math.cos(x * 39.42 + z * 11.17) * 0.72;
         const t = getTerrainAt(jx, jz);
         if (t === 'forest') {
-          treePositions.push({ x: jx, z: jz, s: 0.8 + Math.abs(Math.sin(jx + jz)) * 0.55 });
+          treePositions.push({ x: jx, z: jz, s: 0.95 + Math.abs(Math.sin(jx + jz)) * 0.65 });
         } else if (t === 'mountain') {
-          mountainPositions.push({ x: jx, z: jz, s: 1.0 + Math.abs(Math.cos(jx * 1.3 - jz)) * 1.15 });
+          mountainPositions.push({ x: jx, z: jz, s: 1.35 + Math.abs(Math.cos(jx * 0.7 - jz)) * 1.45 });
         }
       }
     }
@@ -473,12 +522,11 @@ export class Scene3DEngine {
     }
 
     if (mountainPositions.length > 0) {
-      const peakGeo = new THREE.ConeGeometry(1.22, 2.55, 6);
+      const peakGeo = new THREE.ConeGeometry(1.45, 3.1, 6);
       const peakMat = new THREE.MeshStandardMaterial({ color: 0x5d5a54, roughness: 0.92, flatShading: true });
-      // 雪帽是山錐頂端的放大複本（同稜面、同斜率），稍微外擴以蓋住灰色山尖
       const snowRatio = 0.38;
-      const snowGeo = new THREE.ConeGeometry(1.22 * snowRatio * 1.05, 2.55 * snowRatio, 6);
-      snowGeo.translate(0, (2.55 * (1 - snowRatio)) / 2 + 0.02, 0);
+      const snowGeo = new THREE.ConeGeometry(1.45 * snowRatio * 1.05, 3.1 * snowRatio, 6);
+      snowGeo.translate(0, (3.1 * (1 - snowRatio)) / 2 + 0.02, 0);
       const snowMat = new THREE.MeshStandardMaterial({ color: 0xaab4c0, roughness: 0.82, flatShading: true });
 
       const peaks = new THREE.InstancedMesh(peakGeo, peakMat, mountainPositions.length);
@@ -487,8 +535,8 @@ export class Scene3DEngine {
       peaks.receiveShadow = true;
 
       mountainPositions.forEach((p, idx) => {
-        dummy.position.set(p.x, 0.95 + 0.38 * p.s, p.z);
-        dummy.scale.set(p.s * 0.98, p.s * 1.12, p.s * 0.98);
+        dummy.position.set(p.x, 1.05 + 0.45 * p.s, p.z);
+        dummy.scale.set(p.s * 1.02, p.s * 1.18, p.s * 1.02);
         dummy.rotation.y = (p.x + p.z) * 0.8;
         dummy.updateMatrix();
         peaks.setMatrixAt(idx, dummy.matrix);
@@ -678,22 +726,33 @@ export class Scene3DEngine {
       animateHeroCloth(mesh, t, isMoving ? 0.95 : 0.2);
     });
 
+    const zoom = this.overworldZoom || 1.0;
     const targetCamX = playerPos.x;
-    const targetCamY = 12.2;
-    const targetCamZ = playerPos.z + 11.8;
+    const targetCamY = 13.8 * zoom;
+    const targetCamZ = playerPos.z + 13.4 * zoom;
     this.overworldCamera.position.x = THREE.MathUtils.lerp(this.overworldCamera.position.x, targetCamX, 0.12);
     this.overworldCamera.position.y = THREE.MathUtils.lerp(this.overworldCamera.position.y, targetCamY, 0.12);
     this.overworldCamera.position.z = THREE.MathUtils.lerp(this.overworldCamera.position.z, targetCamZ, 0.12);
     this.overworldCamera.lookAt(
       THREE.MathUtils.lerp(this.overworldCamera.position.x, playerPos.x, 0.5),
       0.5,
-      playerPos.z - 0.6
+      playerPos.z - 0.8 * zoom
     );
+
+    if (this.overworldSun) {
+      this.overworldSun.position.set(playerPos.x + 28, 44, playerPos.z + 22);
+      this.overworldSun.target.position.set(playerPos.x, 0, playerPos.z);
+    }
   }
 
   snapOverworldCamera(playerPos) {
-    this.overworldCamera.position.set(playerPos.x, 12.2, playerPos.z + 11.8);
-    this.overworldCamera.lookAt(playerPos.x, 0.5, playerPos.z - 0.6);
+    const zoom = this.overworldZoom || 1.0;
+    this.overworldCamera.position.set(playerPos.x, 13.8 * zoom, playerPos.z + 13.4 * zoom);
+    this.overworldCamera.lookAt(playerPos.x, 0.5, playerPos.z - 0.8 * zoom);
+    if (this.overworldSun) {
+      this.overworldSun.position.set(playerPos.x + 28, 44, playerPos.z + 22);
+      this.overworldSun.target.position.set(playerPos.x, 0, playerPos.z);
+    }
   }
 
   showClickIndicator(x, z) {
@@ -805,9 +864,28 @@ export class Scene3DEngine {
     this.battleActiveRing.position.y = 0.06;
     this.battleActiveRing.visible = false;
     scene.add(this.battleActiveRing);
+
+    // Golden 1v1 Duel Ring (一騎討戰圈)
+    this.duelRing = new THREE.Group();
+    const dOuter = new THREE.Mesh(
+      new THREE.RingGeometry(2.55, 2.78, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false })
+    );
+    dOuter.rotation.x = -Math.PI / 2;
+    const dInner = new THREE.Mesh(
+      new THREE.RingGeometry(1.85, 1.94, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff8c24, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
+    );
+    dInner.rotation.x = -Math.PI / 2;
+    this.duelRing.add(dOuter, dInner);
+    this.duelRing.position.y = 0.05;
+    this.duelRing.visible = false;
+    scene.add(this.duelRing);
+    this.duelState = null;
+    this.siegeProp = null;
   }
 
-  setupBattleArena(envType, playerUnits, enemyUnits) {
+  setupBattleArena(envType, playerUnits, enemyUnits, siegeId = null) {
     this.mode = 'battle';
     const scene = this.battleScene;
 
@@ -815,6 +893,9 @@ export class Scene3DEngine {
     this._clearBattleEffects();
     for (const child of [...this.battleEnvGroup.children]) retireObject3D(scene, child);
     this.battleSky = null;
+    this.siegeProp = null;
+    this.duelState = null;
+    this.duelRing.visible = false;
     for (const entry of this.battleUnitMeshes.values()) retireObject3D(scene, entry.mesh);
     this.battleUnitMeshes.clear();
     this.battleEmbers = [];
@@ -1072,9 +1153,214 @@ export class Scene3DEngine {
       });
     });
 
+    // Spawn 3D Siege Engine behind player army if equipped!
+    if (siegeId) {
+      this._spawnSiegeEngine(siegeId, darkWoodMat, goldMat);
+    }
+
+    // Spawn Dynamic Atmospheric Weather Particles per environment!
+    if (envType !== 'chibi') {
+      this._spawnBattleWeather(envType);
+    }
+
     this.onResize();
     this.battleCamera.position.copy(this.battleBaseCamPos);
     this.battleCamera.lookAt(this.battleLookAt);
+  }
+
+  _spawnBattleWeather(envType) {
+    const cfg =
+      envType === 'pass'
+        ? { color: 0xf1f5f9, count: 44, vy: -1.6, vx: -1.4, size: 0.085 } // Wind-swept mountain snow
+        : envType === 'forest'
+        ? { color: 0xe6a13c, count: 34, vy: -0.95, vx: -0.8, size: 0.11 } // Drifting autumn leaves
+        : envType === 'palace'
+        ? { color: 0xffe082, count: 30, vy: 0.65, vx: 0.25, size: 0.07 } // Golden palace incense sparks
+        : { color: 0xfef3c7, count: 28, vy: -0.45, vx: -0.65, size: 0.07 }; // Sunlit meadow breeze motes
+
+    const mat = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: 0.82 });
+    const geo = new THREE.OctahedronGeometry(cfg.size, 0);
+    for (let i = 0; i < cfg.count; i++) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set((Math.random() - 0.5) * 24, 0.3 + Math.random() * 6.8, (Math.random() - 0.5) * 16);
+      this.battleEnvGroup.add(m);
+      this.battleEmbers.push({
+        mesh: m,
+        vy: cfg.vy * (0.8 + Math.random() * 0.45),
+        vx: cfg.vx,
+        phase: Math.random() * 6.28,
+      });
+    }
+  }
+
+  _spawnSiegeEngine(siegeId, woodMat, goldMat) {
+    const group = new THREE.Group();
+    group.position.set(6.5, 0, 2.9);
+    group.rotation.y = -Math.PI / 2;
+
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x3f444c, roughness: 0.35, metalness: 0.82 });
+
+    // Heavy Timber Chassis + 4 Spoked Bronze-Rimmed Wheels
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 2.2), woodMat);
+    frame.position.y = 0.44;
+    frame.castShadow = true;
+    group.add(frame);
+
+    [[-0.82, -0.75], [0.82, -0.75], [-0.82, 0.75], [0.82, 0.75]].forEach(([wx, wz]) => {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 14), woodMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(wx, 0.42, wz);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.18, 10), goldMat);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(wx, 0.42, wz);
+      group.add(wheel, hub);
+    });
+
+    let armPivot = null;
+    if (siegeId === 'pili_che') {
+      // 霹靂投石車 (Counterweight Trebuchet / Catapult with blazing boulder!)
+      [-0.55, 0.55].forEach((px) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.45, 0.22), woodMat);
+        post.position.set(px, 1.15, 0.1);
+        group.add(post);
+      });
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.35, 8), ironMat);
+      axle.rotation.z = Math.PI / 2;
+      axle.position.set(0, 1.65, 0.1);
+      group.add(axle);
+
+      armPivot = new THREE.Group();
+      armPivot.position.set(0, 1.65, 0.1);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 2.45), woodMat);
+      beam.position.set(0, 0, -0.55);
+      const spoon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.2, 0.2, 10), ironMat);
+      spoon.position.set(0, 0.1, -1.65);
+      const fireBoulder = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.28, 0),
+        new THREE.MeshBasicMaterial({ color: 0xff7b24 })
+      );
+      fireBoulder.position.set(0, 0.3, -1.65);
+      armPivot.add(beam, spoon, fireBoulder);
+      armPivot.rotation.x = -0.35;
+      group.add(armPivot);
+    } else if (siegeId === 'zhuge_nu') {
+      // 諸葛元戎連弩 (Multi-Bolt Repeating Heavy Siege Ballista!)
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.95, 10), woodMat);
+      pillar.position.y = 0.92;
+      armPivot = new THREE.Group();
+      armPivot.position.y = 1.4;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.45, 1.55), woodMat);
+      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.07, 8, 18, Math.PI * 0.85), goldMat);
+      bow.rotation.x = Math.PI / 2;
+      bow.rotation.z = Math.PI * 0.075;
+      bow.position.set(0, 0, 0.42);
+      for (let b = -2; b <= 2; b++) {
+        const bolt = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.9, 5), goldMat);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.set(b * 0.11, 0.26, 0.55);
+        armPivot.add(bolt);
+      }
+      armPivot.add(box, bow);
+      group.add(pillar, armPivot);
+    } else {
+      // 神機木牛流馬 (Zhuge Liang's Mechanical Supply Ox Automaton!)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.88, 1.65), woodMat);
+      body.position.y = 0.96;
+      const oxHead = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.55, 0.58), goldMat);
+      oxHead.position.set(0, 1.28, 1.02);
+      [-1, 1].forEach((s) => {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.38, 6), ironMat);
+        horn.position.set(s * 0.34, 1.62, 1.05);
+        horn.rotation.z = -s * 0.45;
+        group.add(horn);
+      });
+      armPivot = oxHead;
+      group.add(body, oxHead);
+    }
+
+    this.battleEnvGroup.add(group);
+    this.siegeProp = { group, armPivot, anim: 0, type: siegeId };
+  }
+
+  playSiegeStrikeAnim(siegeId) {
+    if (this.siegeProp) {
+      this.siegeProp.anim = 0.75;
+    }
+    this.triggerShake(0.42);
+    const origin = new THREE.Vector3(5.8, 2.2, 2.6);
+    this.spawnVFX(siegeId === 'pili_che' ? 'fire' : siegeId === 'zhuge_nu' ? 'slash_gold' : 'heal', origin);
+  }
+
+  /**
+   * 3D 一騎討・武將單挑鏡頭與走位 (1v1 Heroic Duel Arena!)
+   */
+  enterDuelMode(playerUid, enemyUid) {
+    const pEntry = this.battleUnitMeshes.get(playerUid);
+    const eEntry = this.battleUnitMeshes.get(enemyUid);
+    if (!pEntry || !eEntry) return;
+
+    this.battleActiveRing.visible = false;
+    this.duelRing.visible = true;
+
+    this.duelState = {
+      playerUid,
+      enemyUid,
+      pSavedPos: pEntry.homePos.clone(),
+      eSavedPos: eEntry.homePos.clone(),
+    };
+
+    pEntry.homePos.set(1.65, 0, 0.35);
+    eEntry.homePos.set(-1.65, 0, 0.35);
+    pEntry.mesh.position.copy(pEntry.homePos);
+    eEntry.mesh.position.copy(eEntry.homePos);
+    pEntry.mesh.rotation.y = -Math.PI / 2;
+    eEntry.mesh.rotation.y = Math.PI / 2;
+    this.triggerShake(0.22);
+  }
+
+  playDuelClashAnim(playerUid, enemyUid, outcome) {
+    const pEntry = this.battleUnitMeshes.get(playerUid);
+    const eEntry = this.battleUnitMeshes.get(enemyUid);
+    if (!pEntry || !eEntry) return;
+
+    const isFinisher = outcome === 'finisher';
+    pEntry.anim = {
+      type: isFinisher ? 'musou' : 'lunge',
+      elapsed: 0,
+      duration: isFinisher ? 0.78 : 0.46,
+      strikePos: new THREE.Vector3(0.42, 0, 0.35),
+    };
+    eEntry.anim = {
+      type: 'lunge',
+      elapsed: 0,
+      duration: 0.46,
+      strikePos: new THREE.Vector3(-0.42, 0, 0.35),
+    };
+
+    const center = new THREE.Vector3(0, 1.25, 0.35);
+    const col = outcome === 'enemy_win' ? 0xff5a36 : isFinisher ? 0x34f0a8 : 0xffd54f;
+    this.spawnSlashArc(center, col);
+    this.spawnShockwave(new THREE.Vector3(0, 0, 0.35), col);
+    this.spawnVFX(isFinisher ? 'slash_gold' : 'slash', center);
+    this.triggerShake(isFinisher ? 0.48 : 0.3);
+  }
+
+  exitDuelMode() {
+    if (!this.duelState) return;
+    const pEntry = this.battleUnitMeshes.get(this.duelState.playerUid);
+    const eEntry = this.battleUnitMeshes.get(this.duelState.enemyUid);
+    if (pEntry) {
+      pEntry.homePos.copy(this.duelState.pSavedPos);
+      pEntry.mesh.position.copy(pEntry.homePos);
+      pEntry.mesh.rotation.y = -Math.PI / 2;
+    }
+    if (eEntry) {
+      eEntry.homePos.copy(this.duelState.eSavedPos);
+      eEntry.mesh.position.copy(eEntry.homePos);
+      eEntry.mesh.rotation.y = Math.PI / 2;
+    }
+    this.duelRing.visible = false;
+    this.duelState = null;
   }
 
   /** 移除並釋放上一場殘留的刀光、斬擊弧、衝擊波與粒子 */
@@ -1086,6 +1372,7 @@ export class Scene3DEngine {
   }
 
   returnToOverworld() {
+    this.exitDuelMode();
     this.mode = 'overworld';
     this.battleActiveRing.visible = false;
   }
@@ -1391,13 +1678,13 @@ export class Scene3DEngine {
       for (const { flag } of this.cityObjects.values()) {
         flag.rotation.y = Math.sin(elapsed * 3.5 + flag.position.x) * 0.22;
       }
-      // 雲只在高鏡位（標題畫面）顯示，鏡頭降到遊戲高度時淡出，避免穿進雲裡
-      const cloudFade = THREE.MathUtils.smoothstep(this.overworldCamera.position.y, 12.6, 15.5);
-      this.cloudMat.opacity = 0.48 * cloudFade;
+      // 雲只在高空鳥瞰或標題畫面顯示，低空行軍時自然淡出不遮擋視線
+      const cloudFade = THREE.MathUtils.smoothstep(this.overworldCamera.position.y, 17.5, 22.0);
+      this.cloudMat.opacity = 0.44 * cloudFade;
       for (const c of this.clouds) {
         c.group.visible = cloudFade > 0.01;
         c.group.position.x += dt * c.speed;
-        if (c.group.position.x > 36) c.group.position.x = -36;
+        if (c.group.position.x > 76) c.group.position.x = -76;
       }
       if (this.questBeacon && this.questBeacon.visible) {
         this.questBeacon.rotation.y = elapsed * 1.2;
@@ -1425,8 +1712,28 @@ export class Scene3DEngine {
       }
       for (const em of this.battleEmbers) {
         em.mesh.position.y += dt * em.vy;
-        em.mesh.position.x += Math.sin(elapsed * 2 + em.phase) * dt * 0.6;
+        em.mesh.position.x += ((em.vx || 0) + Math.sin(elapsed * 2 + em.phase) * 0.6) * dt;
+        em.mesh.rotation.x += dt * 1.4;
+        em.mesh.rotation.z += dt * 1.1;
         if (em.mesh.position.y > 7.5) em.mesh.position.y = 0.2;
+        if (em.mesh.position.y < 0.1) em.mesh.position.y = 7.2;
+        if (em.mesh.position.x < -14) em.mesh.position.x = 14;
+        if (em.mesh.position.x > 14) em.mesh.position.x = -14;
+      }
+
+      if (this.duelRing.visible) {
+        this.duelRing.rotation.y = elapsed * 0.85;
+      }
+      if (this.siegeProp && this.siegeProp.anim > 0) {
+        this.siegeProp.anim = Math.max(0, this.siegeProp.anim - dt);
+        const k = Math.sin((this.siegeProp.anim / 0.75) * Math.PI);
+        if (this.siegeProp.armPivot) {
+          if (this.siegeProp.type === 'pili_che') {
+            this.siegeProp.armPivot.rotation.x = -0.35 + k * 1.55;
+          } else {
+            this.siegeProp.armPivot.position.z = -k * 0.28;
+          }
+        }
       }
 
       for (const entry of this.battleUnitMeshes.values()) {
@@ -1537,7 +1844,18 @@ export class Scene3DEngine {
         this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
       }
 
-      if (this.musouZoomTimer > 0) {
+      if (this.duelState) {
+        const isPortrait = window.innerWidth / window.innerHeight < 0.85;
+        this.battleCamera.position.lerp(
+          new THREE.Vector3(
+            Math.sin(elapsed * 0.65) * 0.9 + sx,
+            (isPortrait ? 3.4 : 2.65) + sy,
+            (isPortrait ? 7.8 : 5.7) + Math.cos(elapsed * 0.5) * 0.35
+          ),
+          0.16
+        );
+        this.battleCamera.lookAt(0, 1.35, 0.35);
+      } else if (this.musouZoomTimer > 0) {
         this.musouZoomTimer = Math.max(0, this.musouZoomTimer - dt);
         this.battleCamera.position.lerp(
           new THREE.Vector3(this.musouFocusPos.x * 0.4 + sx, 4.1 + sy, 7.5),

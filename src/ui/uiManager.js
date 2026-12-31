@@ -3,9 +3,10 @@ import {
   CHAPTERS,
   FACTION_COLORS,
   MAP_BOUNDS,
+  ROAD_SEGMENTS,
   getTerrainAt,
 } from '../data/worldData.js';
-import { WEAPONS, ARMORS, CONSUMABLES, getShopInventoryForTier } from '../data/items.js';
+import { WEAPONS, ARMORS, CONSUMABLES, SIEGE_ENGINES, getShopInventoryForTier } from '../data/items.js';
 import {
   FORMATIONS,
   getUnlockedStratagems,
@@ -18,7 +19,8 @@ import { audio } from '../engine/audio.js';
 
 /**
  * UI Manager — supports Desktop + Mobile Responsive HUD, Virtual Touch Controls,
- * Explorable 3D Town HUD, Hero Portraits, Musou Cut-Ins, Chapter Cinematics, and Side Quests.
+ * Explorable 3D Town HUD, Grand Interactive World Map, 1v1 Duel HUD, Siege Workshop,
+ * Hero Portraits, Musou Cut-Ins, Chapter Cinematics, and Side Quests.
  */
 export class UIManager {
   constructor(state, scene3d, battle, handlers) {
@@ -34,6 +36,27 @@ export class UIManager {
       overworldHud: document.getElementById('overworld-hud'),
       townHud: document.getElementById('town-hud'),
       battleHud: document.getElementById('battle-hud'),
+      battleTop: document.querySelector('.battle-top'),
+      battleBottom: document.querySelector('.battle-bottom'),
+      duelHud: document.getElementById('duel-hud'),
+      duelEPortrait: document.getElementById('duel-e-portrait'),
+      duelEName: document.getElementById('duel-e-name'),
+      duelEStr: document.getElementById('duel-e-str'),
+      duelEHp: document.getElementById('duel-e-hp'),
+      duelETroops: document.getElementById('duel-e-troops'),
+      duelPPortrait: document.getElementById('duel-p-portrait'),
+      duelPName: document.getElementById('duel-p-name'),
+      duelPStr: document.getElementById('duel-p-str'),
+      duelPHp: document.getElementById('duel-p-hp'),
+      duelPTroops: document.getElementById('duel-p-troops'),
+      duelRoundBadge: document.getElementById('duel-round-badge'),
+      duelLog: document.getElementById('duel-log'),
+      duelMomentumFill: document.getElementById('duel-momentum-fill'),
+      duelMomentumTxt: document.getElementById('duel-momentum-txt'),
+      dcmdHeavy: document.getElementById('dcmd-heavy'),
+      dcmdBreak: document.getElementById('dcmd-break'),
+      dcmdParry: document.getElementById('dcmd-parry'),
+      dcmdFinisher: document.getElementById('dcmd-finisher'),
       touchControls: document.getElementById('touch-controls'),
       btnTouchAction: document.getElementById('btn-touch-action'),
       musouCutin: document.getElementById('musou-cutin'),
@@ -109,6 +132,8 @@ export class UIManager {
       bcmdMusou: document.getElementById('bcmd-musou'),
       bcmdStratagem: document.getElementById('bcmd-stratagem'),
       bcmdItem: document.getElementById('bcmd-item'),
+      bcmdDuel: document.getElementById('bcmd-duel'),
+      bcmdSiege: document.getElementById('bcmd-siege'),
       bcmdDefend: document.getElementById('bcmd-defend'),
       bcmdAuto: document.getElementById('bcmd-auto'),
       bcmdRetreat: document.getElementById('bcmd-retreat'),
@@ -120,6 +145,7 @@ export class UIManager {
     this.nearbyLocation = null;
     this.nearbyTownInteractable = null;
     this.minimapBaseCanvas = null;
+    this.worldMapBaseCanvas = null;
     this.battleTargetingMode = null;
     this.toastTimer = null;
 
@@ -167,15 +193,32 @@ export class UIManager {
       this.state.save();
       this.showToast('軍情進度已儲存！');
     };
+    const toggleZoom = () => {
+      audio.sfx('click');
+      const nextZoom = this.scene3d.overworldZoom > 1.35 ? 1.0 : 1.78;
+      this.scene3d.setOverworldZoom(nextZoom);
+      const label = nextZoom > 1.35 ? '近' : '遠';
+      const b1 = document.getElementById('btn-zoom-toggle');
+      const b2 = document.getElementById('btn-mob-zoom');
+      if (b1) b1.textContent = label;
+      if (b2) b2.textContent = label;
+      this.showToast(nextZoom > 1.35 ? '切換至廣域鳥瞰視角（可用滾輪微調）' : '切換至近景行軍視角');
+    };
 
     document.getElementById('btn-mute').addEventListener('click', toggleMute);
     document.getElementById('btn-mob-mute').addEventListener('click', toggleMute);
     document.getElementById('btn-quick-save').addEventListener('click', quickSave);
     document.getElementById('btn-mob-save').addEventListener('click', quickSave);
+    document.getElementById('btn-zoom-toggle')?.addEventListener('click', toggleZoom);
+    document.getElementById('btn-mob-zoom')?.addEventListener('click', toggleZoom);
 
     document.getElementById('btn-mob-map').addEventListener('click', () => {
       audio.sfx('click');
-      this.el.minimapPanel.classList.toggle('mobile-open');
+      this.openWorldMapModal();
+    });
+    document.getElementById('btn-open-worldmap')?.addEventListener('click', () => {
+      audio.sfx('click');
+      this.openWorldMapModal();
     });
 
     this.el.btnEnterLoc.addEventListener('click', () => {
@@ -217,6 +260,7 @@ export class UIManager {
       }
     });
 
+    document.getElementById('btn-menu-worldmap')?.addEventListener('click', () => { audio.sfx('click'); this.openWorldMapModal(); });
     document.getElementById('btn-menu-party').addEventListener('click', () => { audio.sfx('click'); this.openPartyModal(); });
     document.getElementById('btn-menu-tactics').addEventListener('click', () => { audio.sfx('click'); this.openTacticsModal(); });
     document.getElementById('btn-menu-items').addEventListener('click', () => { audio.sfx('click'); this.openItemsModal(); });
@@ -255,6 +299,18 @@ export class UIManager {
       audio.sfx('click');
       this._showBattleItemMenu();
     });
+    this.el.bcmdDuel?.addEventListener('click', () => {
+      if (!this.battle.canStartDuel()) return;
+      audio.sfx('crit');
+      this.battleTargetingMode = null;
+      this.battle.startDuel();
+    });
+    this.el.bcmdSiege?.addEventListener('click', () => {
+      if (!this.battle.canUseSiege()) return;
+      audio.sfx('crit');
+      this.battleTargetingMode = null;
+      this.battle.triggerSiegeStrike();
+    });
     this.el.bcmdDefend.addEventListener('click', () => {
       audio.sfx('click');
       this.battleTargetingMode = null;
@@ -271,6 +327,12 @@ export class UIManager {
       this.battle.submitCommand({ type: 'retreat' });
     });
 
+    // 1v1 Duel Stance Controls
+    this.el.dcmdHeavy?.addEventListener('click', () => this.battle.resolveDuelRound('heavy'));
+    this.el.dcmdBreak?.addEventListener('click', () => this.battle.resolveDuelRound('break'));
+    this.el.dcmdParry?.addEventListener('click', () => this.battle.resolveDuelRound('parry'));
+    this.el.dcmdFinisher?.addEventListener('click', () => this.battle.resolveDuelRound('finisher'));
+
     document.getElementById('btn-continue-free').addEventListener('click', () => {
       audio.sfx('click');
       this.el.endingScreen.classList.add('hidden');
@@ -286,7 +348,7 @@ export class UIManager {
     this.el.minimapCanvas.addEventListener('click', () => {
       audio.sfx('click');
       this.el.minimapPanel.classList.remove('mobile-open');
-      this.openFastTravelModal();
+      this.openWorldMapModal();
     });
   }
 
@@ -449,9 +511,7 @@ export class UIManager {
     }
   }
 
-  _prebakeMinimapTerrain() {
-    const w = 210;
-    const h = 168;
+  _bakeTerrainCanvas(w, h) {
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
@@ -459,12 +519,12 @@ export class UIManager {
     const img = ctx.createImageData(w, h);
 
     const colors = {
-      water: [24, 68, 92],
-      river: [45, 134, 168],
-      plain: [94, 140, 72],
-      forest: [60, 108, 54],
-      road: [182, 156, 112],
-      mountain: [108, 100, 90],
+      water: [20, 62, 86],
+      river: [44, 134, 170],
+      plain: [96, 142, 74],
+      forest: [58, 108, 54],
+      road: [188, 162, 118],
+      mountain: [108, 99, 88],
     };
 
     for (let py = 0; py < h; py++) {
@@ -481,7 +541,11 @@ export class UIManager {
       }
     }
     ctx.putImageData(img, 0, 0);
-    this.minimapBaseCanvas = c;
+    return c;
+  }
+
+  _prebakeMinimapTerrain() {
+    this.minimapBaseCanvas = this._bakeTerrainCanvas(256, 204);
   }
 
   drawMinimap() {
@@ -489,7 +553,7 @@ export class UIManager {
     const ctx = canvas.getContext('2d');
     const w = canvas.width;
     const h = canvas.height;
-    ctx.drawImage(this.minimapBaseCanvas, 0, 0);
+    ctx.drawImage(this.minimapBaseCanvas, 0, 0, w, h);
 
     const toPx = (x, z) => ({
       px: ((x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX)) * w,
@@ -504,27 +568,27 @@ export class UIManager {
 
       if (loc.id === targetId) {
         ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 7.5, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(px, py, loc.type === 'capital' ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.arc(px, py, loc.type === 'capital' ? 4.8 : 3.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#fff5e0';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
     }
 
     const p = toPx(this.state.playerPos.x, this.state.playerPos.z);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(p.px, p.py, 3.6, 0, Math.PI * 2);
+    ctx.arc(p.px, p.py, 4.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#14100d';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   }
 
@@ -709,6 +773,23 @@ export class UIManager {
       (b) => (b.disabled = !canCommand)
     );
 
+    // Duel & Siege Button States
+    if (this.el.bcmdDuel) {
+      const canDuel = this.battle.canStartDuel();
+      this.el.bcmdDuel.disabled = !canDuel;
+      this.el.bcmdDuel.textContent = this.battle.duelUsed ? '已單挑' : '一騎討';
+    }
+    if (this.el.bcmdSiege) {
+      const canSiege = this.battle.canUseSiege();
+      const siege = this.state.equippedSiegeId ? SIEGE_ENGINES[this.state.equippedSiegeId] : null;
+      this.el.bcmdSiege.disabled = !canSiege;
+      this.el.bcmdSiege.textContent = !siege
+        ? '無攻城器'
+        : this.battle.siegeUsed
+        ? '重器已發'
+        : siege.name.slice(0, 4);
+    }
+
     // Musou Button State
     if (selecting) {
       const mVal = Math.floor(selecting.musou || 0);
@@ -716,7 +797,7 @@ export class UIManager {
       const ready = canCommand && mVal >= 100;
       this.el.bcmdMusou.disabled = !ready;
       this.el.bcmdMusou.classList.toggle('ready', ready);
-      this.el.bcmdMusou.textContent = ready ? `★ ${art.name.slice(0, 6)}` : `無雙 (${mVal}%)`;
+      this.el.bcmdMusou.textContent = ready ? `★ ${art.name.slice(0, 4)}` : `無雙 (${mVal}%)`;
     } else {
       this.el.bcmdMusou.disabled = true;
       this.el.bcmdMusou.classList.remove('ready');
@@ -727,14 +808,55 @@ export class UIManager {
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     } else if (selecting && !this.battleTargetingMode) {
-      this.el.battleActorPrompt.textContent = `輪到【${selecting.name}】下令（點敵將快攻／滿無雙可放奧義）`;
+      this.el.battleActorPrompt.textContent = `輪到【${selecting.name}】下令（點敵將快攻／可發起一騎討）`;
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     } else if (!selecting) {
-      this.el.battleActorPrompt.textContent = '武將交鋒中……';
+      this.el.battleActorPrompt.textContent = this.battle.phase === 'duel' ? '陣前一騎討進行中！' : '武將交鋒中……';
       this.el.battleSubmenu.classList.add('hidden');
       this.el.battleCmdMain.classList.remove('hidden');
     }
+  }
+
+  updateDuelHUD(duel) {
+    if (!this.el.duelHud) return;
+    if (!duel) {
+      this.el.duelHud.classList.add('hidden');
+      this.el.battleTop?.classList.remove('hidden');
+      this.el.battleBottom?.classList.remove('hidden');
+      return;
+    }
+
+    this.el.battleTop?.classList.add('hidden');
+    this.el.battleBottom?.classList.add('hidden');
+    this.el.duelHud.classList.remove('hidden');
+
+    const { player: p, enemy: e } = duel;
+    this.el.duelEPortrait.src = getHeroPortraitDataUrl(e.id || e.name);
+    this.el.duelEName.textContent = e.name;
+    this.el.duelEStr.textContent = `武 ${e.str}`;
+    this.el.duelEHp.style.width = `${Math.max(0, Math.min(100, (e.troops / e.maxTroops) * 100))}%`;
+    this.el.duelETroops.textContent = `${e.troops} / ${e.maxTroops}`;
+
+    this.el.duelPPortrait.src = getHeroPortraitDataUrl(p.id || p.name);
+    this.el.duelPName.textContent = p.name;
+    this.el.duelPStr.textContent = `武 ${p.str}`;
+    this.el.duelPHp.style.width = `${Math.max(0, Math.min(100, (p.troops / p.maxTroops) * 100))}%`;
+    this.el.duelPTroops.textContent = `${p.troops} / ${p.maxTroops}`;
+
+    this.el.duelRoundBadge.textContent = `第 ${Math.min(duel.round, duel.maxRounds)} / ${duel.maxRounds} 合`;
+    this.el.duelLog.textContent = duel.lastMsg || '';
+    const mom = Math.floor(duel.pMomentum || 0);
+    this.el.duelMomentumFill.style.width = `${mom}%`;
+    this.el.duelMomentumTxt.textContent = `${mom}%`;
+
+    const locked = duel.finished || this.battle._duelResolving;
+    this.el.dcmdHeavy.disabled = locked;
+    this.el.dcmdBreak.disabled = locked;
+    this.el.dcmdParry.disabled = locked;
+    const finReady = !locked && mom >= 100;
+    this.el.dcmdFinisher.disabled = !finReady;
+    this.el.dcmdFinisher.classList.toggle('ready', finReady);
   }
 
   _beginBattleTargetPick(cmd) {
@@ -808,7 +930,7 @@ export class UIManager {
 
   _showBattleItemMenu() {
     const usable = Object.values(CONSUMABLES).filter(
-      (it) => it.type !== 'camp' && (this.state.inventory[it.id] || 0) > 0
+      (it) => it.type !== 'camp' && it.type !== 'persuade' && (this.state.inventory[it.id] || 0) > 0
     );
 
     this.el.battleActorPrompt.textContent = '選擇戰鬥道具：';
@@ -1098,6 +1220,30 @@ export class UIManager {
           )
           .join('')}
       </div>
+      <div class="card-head"><span>攻城重器製造與部署（3D 戰場支援）</span></div>
+      <div class="grid-2">
+        ${(inv.siege || [])
+          .map((s) => {
+            const owned = !!this.state.ownedSiege?.[s.id];
+            const equipped = this.state.equippedSiegeId === s.id;
+            return `
+              <div class="card-box ${equipped ? 'highlight' : ''}">
+                <div class="card-head">
+                  <span>${s.name}</span>
+                  ${equipped ? '<span class="tag-badge green">已部署</span>' : owned ? '<span class="tag-badge">已擁有</span>' : `<span class="tag-badge">${s.price} 金</span>`}
+                </div>
+                <div class="card-meta">${s.desc}</div>
+                ${
+                  equipped
+                    ? `<button class="btn-imperial btn-jade btn-sm" disabled>戰場部署中</button>`
+                    : owned
+                    ? `<button class="btn-imperial btn-primary btn-sm" data-equip-siege="${s.id}">部署出陣</button>`
+                    : `<button class="btn-imperial btn-primary btn-sm" data-buy-siege="${s.id}" ${this.state.gold < s.price ? 'disabled' : ''}>打造並部署（${s.price} 金）</button>`
+                }
+              </div>`;
+          })
+          .join('')}
+      </div>
     `;
 
     this.el.modalBody.querySelectorAll('[data-buy-weapon]').forEach((btn) => {
@@ -1126,6 +1272,33 @@ export class UIManager {
         audio.sfx('click');
         this.refreshTownHUD(loc);
         this.showToast(`${g.name} 穿上了【${a.name}】！`);
+        this._renderTownEquipShop(loc);
+      });
+    });
+
+    this.el.modalBody.querySelectorAll('[data-buy-siege]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = SIEGE_ENGINES[btn.dataset.buySiege];
+        if (!s || this.state.gold < s.price) return;
+        this.state.gold -= s.price;
+        this.state.ownedSiege = this.state.ownedSiege || {};
+        this.state.ownedSiege[s.id] = true;
+        this.state.equippedSiegeId = s.id;
+        audio.sfx('levelup');
+        this.state.save();
+        this.refreshTownHUD(loc);
+        this.showToast(`★ 成功打造【${s.name}】並部署至 3D 戰場！`);
+        this._renderTownEquipShop(loc);
+      });
+    });
+
+    this.el.modalBody.querySelectorAll('[data-equip-siege]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = SIEGE_ENGINES[btn.dataset.equipSiege];
+        if (!s || !this.state.ownedSiege?.[s.id]) return;
+        this.state.equippedSiegeId = s.id;
+        audio.sfx('click');
+        this.showToast(`已切換戰場攻城重器為【${s.name}】！`);
         this._renderTownEquipShop(loc);
       });
     });
@@ -1321,7 +1494,11 @@ export class UIManager {
               <div class="card-box">
                 <div class="card-head"><span>${it.name}</span><span class="tag-badge">×${this.state.inventory[it.id]}</span></div>
                 <div class="card-meta">${it.desc}</div>
-                <button class="btn-imperial btn-jade btn-sm" data-use-item="${it.id}">使用</button>
+                ${
+                  it.type === 'persuade'
+                    ? '<span class="tag-badge green">戰勝名將時自動生效</span>'
+                    : `<button class="btn-imperial btn-jade btn-sm" data-use-item="${it.id}">使用</button>`
+                }
               </div>`
                 )
                 .join('')
@@ -1340,6 +1517,181 @@ export class UIManager {
         this.openItemsModal();
       });
     });
+  }
+
+  openWorldMapModal() {
+    this._openModal(
+      '神州大輿圖（132×108 擴大版版圖）',
+      '點擊地圖上任意城池可檢視勢力、神行傳送或自動行軍導航！'
+    );
+    if (!this.worldMapBaseCanvas) {
+      this.worldMapBaseCanvas = this._bakeTerrainCanvas(740, 560);
+    }
+
+    const nextTargetId = this.state.getNextTargetLocationId();
+    let selectedLoc = LOCATIONS.find((l) => l.id === nextTargetId) || LOCATIONS[0];
+
+    this.el.modalBody.innerHTML = `
+      <div class="worldmap-wrap">
+        <div class="worldmap-canvas-frame">
+          <canvas id="worldmap-canvas" width="740" height="560"></canvas>
+        </div>
+        <div id="worldmap-info-bar" class="worldmap-info-bar"></div>
+      </div>
+    `;
+
+    const canvas = document.getElementById('worldmap-canvas');
+    const infoBar = document.getElementById('worldmap-info-bar');
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+
+    const toPx = (x, z) => ({
+      px: ((x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX)) * w,
+      py: ((z - MAP_BOUNDS.minZ) / (MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ)) * h,
+    });
+
+    const renderMap = () => {
+      ctx.drawImage(this.worldMapBaseCanvas, 0, 0, w, h);
+
+      // Draw crisp imperial road lines
+      ctx.strokeStyle = 'rgba(246, 224, 174, 0.48)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 4]);
+      for (const [x1, z1, x2, z2] of ROAD_SEGMENTS) {
+        const a = toPx(x1, z1);
+        const b = toPx(x2, z2);
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // River & Region calligraphy watermarks
+      ctx.font = 'bold 14px "Noto Serif TC", serif';
+      ctx.fillStyle = 'rgba(186, 232, 248, 0.85)';
+      ctx.textAlign = 'center';
+      ctx.fillText('～ 黃 河 ～', w * 0.42, h * 0.29);
+      ctx.fillText('～ 長 江 ～', w * 0.52, h * 0.72);
+      ctx.fillStyle = 'rgba(246, 236, 215, 0.55)';
+      ctx.font = 'bold 13px "Noto Serif TC", serif';
+      ctx.fillText('東 海', w * 0.93, h * 0.42);
+      ctx.fillText('西 涼 群 山', w * 0.11, h * 0.28);
+
+      // Draw 16 Historic Cities with labels
+      for (const loc of LOCATIONS) {
+        const { px, py } = toPx(loc.x, loc.z);
+        const owner = this.state.cityOwners[loc.id];
+        const fInfo = FACTION_COLORS[owner] || FACTION_COLORS.neutral;
+        const isTarget = loc.id === nextTargetId;
+        const isSelected = selectedLoc && loc.id === selectedLoc.id;
+
+        if (isTarget) {
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(px, py, 14, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (isSelected) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(px, py, 18, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = fInfo.hex;
+        ctx.beginPath();
+        ctx.arc(px, py, loc.type === 'capital' ? 8.5 : 6.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff6e0';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // City name plaque
+        ctx.font = 'bold 13px "Noto Serif TC", serif';
+        ctx.textAlign = 'center';
+        const labelY = py - (loc.type === 'capital' ? 14 : 12);
+        ctx.fillStyle = 'rgba(18, 13, 10, 0.82)';
+        const tw = ctx.measureText(loc.name).width + 10;
+        ctx.fillRect(px - tw / 2, labelY - 12, tw, 16);
+        ctx.fillStyle = isTarget ? '#fef08a' : '#f6ecd7';
+        ctx.fillText(loc.name, px, labelY + 1);
+      }
+
+      // Live Player Army Marker
+      const p = toPx(this.state.playerPos.x, this.state.playerPos.z);
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#14100d';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#86efac';
+      ctx.fillText('★我軍', p.px, p.py + 19);
+    };
+
+    const renderInfo = () => {
+      if (!selectedLoc) return;
+      const owner = this.state.cityOwners[selectedLoc.id];
+      const fInfo = FACTION_COLORS[owner] || FACTION_COLORS.neutral;
+      const canTeleport = owner === 'shu' || (selectedLoc.id === 'wolonggang' && this.state.completedSteps?.ch4_wolonggang);
+      infoBar.innerHTML = `
+        <div class="worldmap-info-text">
+          <strong>${selectedLoc.name}</strong>
+          <span class="tag-badge ${owner === 'shu' ? 'green' : ''}">${selectedLoc.region}・${fInfo.name}</span>
+          ${selectedLoc.id === nextTargetId ? '<span class="tag-badge">★ 當前主線目標</span>' : ''}
+          <p>${selectedLoc.desc}</p>
+        </div>
+        <div class="card-actions">
+          ${canTeleport ? `<button id="wm-btn-tp" class="btn-imperial btn-jade btn-sm">神行傳送</button>` : ''}
+          <button id="wm-btn-nav" class="btn-imperial btn-primary btn-sm">行軍導航</button>
+        </div>
+      `;
+
+      document.getElementById('wm-btn-tp')?.addEventListener('click', () => {
+        audio.sfx('magic');
+        const target = selectedLoc;
+        this.closeModal();
+        this.handlers.onFastTravel(target);
+      });
+      document.getElementById('wm-btn-nav')?.addEventListener('click', () => {
+        audio.sfx('click');
+        const target = selectedLoc;
+        this.closeModal();
+        this.handlers.onWorldMapNavigate?.(target);
+      });
+    };
+
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = ((e.clientX - rect.left) / rect.width) * w;
+      const cy = ((e.clientY - rect.top) / rect.height) * h;
+
+      let best = null;
+      let bestDist = 36;
+      for (const loc of LOCATIONS) {
+        const { px, py } = toPx(loc.x, loc.z);
+        const d = Math.hypot(cx - px, cy - py);
+        if (d < bestDist) {
+          bestDist = d;
+          best = loc;
+        }
+      }
+      if (best) {
+        audio.sfx('click');
+        selectedLoc = best;
+        renderMap();
+        renderInfo();
+      }
+    });
+
+    renderMap();
+    renderInfo();
   }
 
   openFastTravelModal() {

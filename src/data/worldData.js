@@ -6,11 +6,13 @@
  */
 
 export const MAP_BOUNDS = {
-  minX: -30,
-  maxX: 30,
-  minZ: -24,
-  maxZ: 24,
+  minX: -66,
+  maxX: 66,
+  minZ: -54,
+  maxZ: 54,
 };
+
+export const WORLD_MAP_SCALE = 2.2;
 
 export const FACTION_COLORS = {
   shu: { name: '漢／蜀漢', hex: '#2e8b57', num: 0x2e8b57 },
@@ -24,7 +26,7 @@ export const FACTION_COLORS = {
 };
 
 /**
- * 16 Historic Cities, Passes, and Landmarks positioned on the stylized China map.
+ * 16 Historic Cities, Passes, and Landmarks positioned across the expanded 132×108 Ancient China map.
  */
 export const LOCATIONS = [
   {
@@ -32,8 +34,8 @@ export const LOCATIONS = [
     name: '涿郡城',
     region: '幽州',
     type: 'city',
-    x: 17,
-    z: -17,
+    x: 37,
+    z: -37,
     initialOwner: 'shu',
     shopTier: 1,
     innCost: 20,
@@ -45,8 +47,8 @@ export const LOCATIONS = [
     name: '廣宗城',
     region: '冀州',
     type: 'fortress',
-    x: 11,
-    z: -12,
+    x: 24,
+    z: -26,
     initialOwner: 'yellow',
     shopTier: 1,
     innCost: 30,
@@ -59,8 +61,8 @@ export const LOCATIONS = [
     name: '虎牢關',
     region: '司隸',
     type: 'pass',
-    x: 4,
-    z: -5,
+    x: 9,
+    z: -11,
     initialOwner: 'dong',
     shopTier: 2,
     innCost: 50,
@@ -73,8 +75,8 @@ export const LOCATIONS = [
     name: '洛陽皇城',
     region: '司隸',
     type: 'capital',
-    x: -3,
-    z: -4,
+    x: -7,
+    z: -9,
     initialOwner: 'dong',
     shopTier: 2,
     innCost: 60,
@@ -87,8 +89,8 @@ export const LOCATIONS = [
     name: '徐州城',
     region: '徐州',
     type: 'city',
-    x: 18,
-    z: -2,
+    x: 40,
+    z: -4,
     initialOwner: 'yuanshu',
     shopTier: 2,
     innCost: 80,
@@ -101,8 +103,8 @@ export const LOCATIONS = [
     name: '博望坡',
     region: '豫州',
     type: 'pass',
-    x: 5,
-    z: 2,
+    x: 11,
+    z: 4,
     initialOwner: 'wei',
     shopTier: 3,
     innCost: 100,
@@ -115,8 +117,8 @@ export const LOCATIONS = [
     name: '新野城',
     region: '荊州',
     type: 'city',
-    x: 1,
-    z: 6,
+    x: 2,
+    z: 13,
     initialOwner: 'shu',
     shopTier: 3,
     innCost: 100,
@@ -128,8 +130,8 @@ export const LOCATIONS = [
     name: '臥龍崗',
     region: '荊州',
     type: 'shrine',
-    x: -4,
-    z: 8,
+    x: -9,
+    z: 18,
     initialOwner: 'neutral',
     shopTier: 3,
     innCost: 0,
@@ -141,8 +143,8 @@ export const LOCATIONS = [
     name: '赤壁水寨',
     region: '荊州・長江',
     type: 'fortress',
-    x: 9,
-    z: 11,
+    x: 20,
+    z: 24,
     initialOwner: 'wei',
     shopTier: 3,
     innCost: 140,
@@ -155,8 +157,8 @@ export const LOCATIONS = [
     name: '長沙城',
     region: '荊南',
     type: 'city',
-    x: 5,
-    z: 17,
+    x: 11,
+    z: 37,
     initialOwner: 'liu_zhang',
     shopTier: 4,
     innCost: 180,
@@ -169,8 +171,8 @@ export const LOCATIONS = [
     name: '成都城',
     region: '益州',
     type: 'capital',
-    x: -18,
-    z: 10,
+    x: -40,
+    z: 22,
     initialOwner: 'liu_zhang',
     shopTier: 4,
     innCost: 220,
@@ -183,8 +185,8 @@ export const LOCATIONS = [
     name: '漢中城',
     region: '漢中',
     type: 'fortress',
-    x: -14,
-    z: 1,
+    x: -31,
+    z: 2,
     initialOwner: 'wei',
     shopTier: 4,
     innCost: 250,
@@ -197,8 +199,8 @@ export const LOCATIONS = [
     name: '天水城',
     region: '涼州',
     type: 'city',
-    x: -21,
-    z: -7,
+    x: -46,
+    z: -15,
     initialOwner: 'wei',
     shopTier: 5,
     innCost: 300,
@@ -211,8 +213,8 @@ export const LOCATIONS = [
     name: '長安城',
     region: '關中',
     type: 'capital',
-    x: -11,
-    z: -6,
+    x: -24,
+    z: -13,
     initialOwner: 'wei',
     shopTier: 5,
     innCost: 350,
@@ -225,8 +227,8 @@ export const LOCATIONS = [
     name: '建業城',
     region: '揚州・江東',
     type: 'capital',
-    x: 21,
-    z: 12,
+    x: 46,
+    z: 26,
     initialOwner: 'wu',
     shopTier: 5,
     innCost: 400,
@@ -239,8 +241,8 @@ export const LOCATIONS = [
     name: '許昌皇都',
     region: '中原・豫州',
     type: 'capital',
-    x: 9,
-    z: -3,
+    x: 20,
+    z: -7,
     initialOwner: 'wei',
     shopTier: 5,
     innCost: 450,
@@ -248,6 +250,29 @@ export const LOCATIONS = [
     desc: '曹魏權力中樞！曹操、司馬懿與虎衛眾將在此展開最終決戰！',
     npcQuote: '滿朝文武齊呼：「萬歲！萬歲！萬萬歲！炎漢中興，天下歸一！」',
   },
+];
+
+export const ROAD_CONNECTIONS = [
+  ['zhuojun', 'guangzong'],
+  ['guangzong', 'hulaoguan'],
+  ['hulaoguan', 'luoyang'],
+  ['hulaoguan', 'xuchang'],
+  ['xuchang', 'xuzhou'],
+  ['xuzhou', 'bowangpo'],
+  ['xuchang', 'bowangpo'],
+  ['bowangpo', 'xinye'],
+  ['xinye', 'wolonggang'],
+  ['xinye', 'chibi'],
+  ['chibi', 'changsha'],
+  ['chibi', 'jianye'],
+  ['xuzhou', 'jianye'],
+  ['wolonggang', 'chengdu'],
+  ['changsha', 'chengdu'],
+  ['chengdu', 'hanzhong'],
+  ['hanzhong', 'tianshui'],
+  ['hanzhong', 'changan'],
+  ['tianshui', 'changan'],
+  ['changan', 'luoyang'],
 ];
 
 /**
@@ -709,81 +734,103 @@ export function getRandomEncounter(x, z, chapter) {
   return { enemies: pools[Math.floor(Math.random() * pools.length)], env: 'plains', title: '決戰精銳部隊' };
 }
 
+const LOC_BY_ID = Object.fromEntries(LOCATIONS.map((l) => [l.id, l]));
+export const ROAD_SEGMENTS = ROAD_CONNECTIONS.map(([a, b]) => {
+  const la = LOC_BY_ID[a];
+  const lb = LOC_BY_ID[b];
+  return [la.x, la.z, lb.x, lb.z];
+});
+
+export function getYellowRiverZ(x) {
+  const sx = x / WORLD_MAP_SCALE;
+  return (-10.5 + Math.sin(sx * 0.14) * 2.2 + (sx > 8 ? -1.5 : 0)) * WORLD_MAP_SCALE;
+}
+
+export function getYangtzeRiverZ(x) {
+  const sx = x / WORLD_MAP_SCALE;
+  return (10.5 + Math.sin(sx * 0.15 + 0.5) * 2.0 + (sx < -8 ? 2.8 : 0)) * WORLD_MAP_SCALE;
+}
+
+/**
+ * Find scenic bridge points where major Imperial Roads cross the Yellow River or Yangtze River!
+ */
+export function getRoadRiverBridges() {
+  const bridges = [];
+  for (const [x1, z1, x2, z2] of ROAD_SEGMENTS) {
+    const steps = 40;
+    const angle = Math.atan2(x2 - x1, z2 - z1);
+    for (const riverFn of [getYellowRiverZ, getYangtzeRiverZ]) {
+      let prevDiff = null;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const px = x1 + (x2 - x1) * t;
+        const pz = z1 + (z2 - z1) * t;
+        const diff = pz - riverFn(px);
+        if (prevDiff !== null && ((prevDiff <= 0 && diff >= 0) || (prevDiff >= 0 && diff <= 0))) {
+          if (px > -54 && px < 56) {
+            bridges.push({ x: px, z: riverFn(px), angle });
+          }
+          break;
+        }
+        prevDiff = diff;
+      }
+    }
+  }
+  return bridges;
+}
+
 /**
  * Helper: evaluate terrain type at continuous world coordinate (x, z).
- * Used by both 3D terrain mesh builder, movement collision, and minimap!
+ * Used by both 3D terrain mesh builder, movement collision, minimap, and Grand World Map!
  */
 export function getTerrainAt(x, z) {
   // Outside map bounds -> ocean/impassable border
   if (x < MAP_BOUNDS.minX || x > MAP_BOUNDS.maxX || z < MAP_BOUNDS.minZ || z > MAP_BOUNDS.maxZ) {
     return 'water';
   }
-  // East China Sea / coastline on far east
-  const coastX = 25.5 + Math.sin(z * 0.16) * 2.4 - Math.max(0, (z - 8) * 0.2);
-  if (x > coastX) return 'water';
-  // South China Sea
-  if (z > 21.5 + Math.sin(x * 0.2) * 1.2) return 'water';
+  const sx = x / WORLD_MAP_SCALE;
+  const sz = z / WORLD_MAP_SCALE;
 
-  // Ensure all cities & immediate approaches are always walkable plains!
+  // East China Sea / coastline on far east
+  const coastX = 25.5 + Math.sin(sz * 0.16) * 2.4 - Math.max(0, (sz - 8) * 0.2);
+  if (sx > coastX) return 'water';
+  // South China Sea
+  if (sz > 21.5 + Math.sin(sx * 0.2) * 1.2) return 'water';
+
+  // Ensure all cities & immediate approaches are always walkable plains/roads!
   for (const loc of LOCATIONS) {
     const dx = x - loc.x;
     const dz = z - loc.z;
-    if (dx * dx + dz * dz < 6.2) return 'road';
+    if (dx * dx + dz * dz < 16.0) return 'road';
   }
 
-  // Major roads connecting story cities (always walkable!)
-  const roadSegments = [
-    [17, -17, 11, -12], // 涿郡 -> 廣宗
-    [11, -12, 4, -5],   // 廣宗 -> 虎牢關
-    [4, -5, -3, -4],    // 虎牢關 -> 洛陽
-    [4, -5, 9, -3],     // 虎牢關 -> 許昌
-    [9, -3, 18, -2],    // 許昌 -> 徐州
-    [18, -2, 5, 2],     // 徐州 -> 博望坡
-    [9, -3, 5, 2],      // 許昌 -> 博望坡
-    [5, 2, 1, 6],       // 博望坡 -> 新野
-    [1, 6, -4, 8],      // 新野 -> 臥龍崗
-    [1, 6, 9, 11],      // 新野 -> 赤壁
-    [9, 11, 5, 17],     // 赤壁 -> 長沙
-    [9, 11, 21, 12],    // 赤壁 -> 建業
-    [18, -2, 21, 12],   // 徐州 -> 建業
-    [-4, 8, -18, 10],   // 臥龍崗 -> 成都
-    [5, 17, -18, 10],   // 長沙 -> 成都
-    [-18, 10, -14, 1],  // 成都 -> 漢中
-    [-14, 1, -21, -7],  // 漢中 -> 天水
-    [-14, 1, -11, -6],  // 漢中 -> 長安
-    [-21, -7, -11, -6], // 天水 -> 長安
-    [-11, -6, -3, -4],  // 長安 -> 洛陽
-  ];
-
-  for (const [x1, z1, x2, z2] of roadSegments) {
+  // Major Imperial Roads connecting story cities (always walkable, including river bridges!)
+  for (const [x1, z1, x2, z2] of ROAD_SEGMENTS) {
     const d = distToSegment(x, z, x1, z1, x2, z2);
-    if (d < 1.35) return 'road';
+    if (d < 2.2) return 'road';
   }
 
   // Yellow River (黃河) flowing across the north
-  const yellowRiverZ = -10.5 + Math.sin(x * 0.14) * 2.2 + (x > 8 ? -1.5 : 0);
-  if (Math.abs(z - yellowRiverZ) < 1.15 && x > -24 && x < 26) {
+  const yellowRiverZ = getYellowRiverZ(x);
+  if (Math.abs(z - yellowRiverZ) < 2.35 && sx > -24 && sx < 26) {
     return 'river';
   }
 
   // Yangtze River (長江) flowing across the south-central map
-  const yangtzeZ = 10.5 + Math.sin(x * 0.15 + 0.5) * 2.0 + (x < -8 ? 2.8 : 0);
-  if (Math.abs(z - yangtzeZ) < 1.35 && x > -25 && x < 26) {
+  const yangtzeZ = getYangtzeRiverZ(x);
+  if (Math.abs(z - yangtzeZ) < 2.85 && sx > -25 && sx < 26) {
     return 'river';
   }
 
   // Mountain ranges (Qinling, Taihang, Ba-Shu mountains)
-  const n1 = Math.sin(x * 0.25) * Math.cos(z * 0.25);
-  const n2 = Math.sin((x + z) * 0.18);
-  // Western high mountains
-  if (x < -24.5) return 'mountain';
-  // Northern border mountains
-  if (z < -20.5) return 'mountain';
-  // Scenic mountain pockets
-  if (n1 + n2 * 0.5 > 0.86) return 'mountain';
+  const n1 = Math.sin(sx * 0.27) * Math.cos(sz * 0.27);
+  const n2 = Math.sin((sx + sz) * 0.2);
+  if (sx < -24.5) return 'mountain';
+  if (sz < -20.5) return 'mountain';
+  if (n1 + n2 * 0.5 > 0.85) return 'mountain';
 
-  // Forests
-  if (Math.sin(x * 0.31 + 1.2) * Math.cos(z * 0.29 - 0.7) > 0.35) {
+  // Lush forests & groves across the expanded terrain
+  if (Math.sin(sx * 0.34 + 1.2) * Math.cos(sz * 0.32 - 0.7) > 0.32) {
     return 'forest';
   }
 
